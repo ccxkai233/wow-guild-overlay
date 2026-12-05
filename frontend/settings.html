@@ -164,7 +164,7 @@
     <div class="group">
       <div class="group-title">主站连接与身份同步</div>
       <label>主站地址
-        <input id="server_url" type="text" placeholder="https://wow.gitdo.net" required />
+        <input id="server_url" type="text" placeholder="https://wow.gitdo.net:8443" required />
       </label>
       <div class="row2">
         <label>公会访问口令（可选）
@@ -307,7 +307,7 @@
         try {
           const cfg = await inv('get_config');
           loadedCfg = cfg;
-          $('server_url').value = cfg.server_url || 'https://wow.gitdo.net';
+          $('server_url').value = cfg.server_url || 'https://wow.gitdo.net:8443';
           $('passcode').value = cfg.passcode || '';
           $('identity').value = cfg.identity || '';
           $('scope').value = cfg.scope === 'guild' ? 'guild' : 'personal';

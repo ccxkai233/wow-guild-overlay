@@ -23,7 +23,7 @@ pub struct OverlayConfig {
 impl Default for OverlayConfig {
     fn default() -> Self {
         Self {
-            server_url: "https://wow.gitdo.net".to_string(),
+            server_url: "https://wow.gitdo.net:8443".to_string(),
             passcode: String::new(),
             identity: String::new(),
             scope: "personal".to_string(),
@@ -45,7 +45,7 @@ impl OverlayConfig {
         self.server_url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
             trimmed
         } else if trimmed.is_empty() {
-            "https://wow.gitdo.net".to_string()
+            "https://wow.gitdo.net:8443".to_string()
         } else {
             format!("https://{trimmed}")
         };

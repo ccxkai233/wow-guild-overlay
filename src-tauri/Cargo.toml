@@ -1,6 +1,6 @@
 [package]
 name = "wow-guild-overlay"
-version = "0.1.0"
+version = "0.1.1"
 description = "艾泽拉斯酒馆 · 魔兽世界 Windows 悬浮窗助手（绿色单文件版）"
 authors = ["Azeroth Tavern Guild"]
 edition = "2021"

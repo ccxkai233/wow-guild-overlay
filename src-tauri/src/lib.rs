@@ -718,7 +718,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     .config
                     .lock()
                     .map(|g| g.server_url.clone())
-                    .unwrap_or_else(|_| "https://wow.gitdo.net".to_string());
+                    .unwrap_or_else(|_| "https://wow.gitdo.net:8443".to_string());
                 let _ = app.opener().open_url(url, None::<&str>);
             }
             "quit" => {
