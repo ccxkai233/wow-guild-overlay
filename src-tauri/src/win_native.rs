@@ -10,17 +10,40 @@ pub struct CapturedScreen {
 mod imp {
     use super::CapturedScreen;
     use std::ffi::c_void;
-    use windows::Win32::Foundation::HWND;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND};
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
         HGDIOBJ, SRCCOPY,
     };
+    use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetSystemMetrics, IsWindow, SetForegroundWindow, SetWindowPos,
         HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
         SM_YVIRTUALSCREEN, SWP_SHOWWINDOW,
     };
+
+    /// Windows 命名互斥量单实例锁，防止重复双击导致多个实例互相抢占全局热键
+    pub fn acquire_single_instance_lock() -> bool {
+        let name: Vec<u16> = "Local\\WowGuildOverlaySingleInstance\0"
+            .encode_utf16()
+            .collect();
+        unsafe {
+            match CreateMutexW(None, false, PCWSTR(name.as_ptr())) {
+                Ok(handle) => {
+                    if GetLastError() == ERROR_ALREADY_EXISTS {
+                        let _ = CloseHandle(handle);
+                        return false;
+                    }
+                    // 保持互斥量句柄在进程生命周期内有效，退出时由系统自动回收
+                    let _ = handle;
+                    true
+                }
+                Err(_) => true,
+            }
+        }
+    }
 
     pub fn get_foreground_hwnd() -> isize {
         unsafe { GetForegroundWindow().0 as isize }
@@ -145,6 +168,9 @@ mod imp {
 mod imp {
     use super::CapturedScreen;
 
+    pub fn acquire_single_instance_lock() -> bool {
+        true
+    }
     pub fn get_foreground_hwnd() -> isize {
         0
     }
@@ -156,5 +182,6 @@ mod imp {
 }
 
 pub use imp::{
-    capture_virtual_screen, get_foreground_hwnd, place_topmost_physical, restore_foreground_hwnd,
+    acquire_single_instance_lock, capture_virtual_screen, get_foreground_hwnd,
+    place_topmost_physical, restore_foreground_hwnd,
 };

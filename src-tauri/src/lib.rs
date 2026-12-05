@@ -640,9 +640,9 @@ fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let toggle_i = MenuItem::with_id(app, "toggle", "显示 / 隐藏悬浮窗 (Alt+Q)", true, None::<&str>)?;
-    let snip_i = MenuItem::with_id(app, "snip", "框选游戏截图提问 (Alt+A)", true, None::<&str>)?;
-    let ct_i = MenuItem::with_id(app, "click_through", "切换半透明穿透挂机 (Alt+T)", true, None::<&str>)?;
+    let toggle_i = MenuItem::with_id(app, "toggle", "显示 / 隐藏悬浮窗 (Alt+1)", true, None::<&str>)?;
+    let snip_i = MenuItem::with_id(app, "snip", "框选游戏截图提问 (Alt+2)", true, None::<&str>)?;
+    let ct_i = MenuItem::with_id(app, "click_through", "切换半透明穿透挂机 (Alt+3)", true, None::<&str>)?;
     let scope_i = MenuItem::with_id(app, "switch_scope", "一键切换 个人专属 / 公会大厅", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let reload_i = MenuItem::with_id(app, "reload", "刷新悬浮窗页面", true, None::<&str>)?;
@@ -669,7 +669,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
     let mut tray_builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
-        .tooltip("艾泽拉斯酒馆悬浮窗（Alt+Q 呼出 · Alt+A 截图 · Alt+T 穿透）")
+        .tooltip("艾泽拉斯酒馆悬浮窗（Alt+1 呼出 · Alt+2 截图 · Alt+3 穿透）")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "toggle" => toggle_overlay_internal(app),
@@ -747,6 +747,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if !win_native::acquire_single_instance_lock() {
+        return;
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(

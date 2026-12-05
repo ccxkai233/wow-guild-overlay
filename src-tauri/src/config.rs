@@ -27,9 +27,9 @@ impl Default for OverlayConfig {
             passcode: String::new(),
             identity: String::new(),
             scope: "personal".to_string(),
-            hotkey_toggle: "Alt+Q".to_string(),
-            hotkey_screenshot: "Alt+A".to_string(),
-            hotkey_click_through: "Alt+T".to_string(),
+            hotkey_toggle: "Alt+1".to_string(),
+            hotkey_screenshot: "Alt+2".to_string(),
+            hotkey_click_through: "Alt+3".to_string(),
             passthrough_opacity: 0.72,
             window_x: None,
             window_y: None,
@@ -57,13 +57,13 @@ impl OverlayConfig {
             "personal".to_string()
         };
         if self.hotkey_toggle.trim().is_empty() {
-            self.hotkey_toggle = "Alt+Q".to_string();
+            self.hotkey_toggle = "Alt+1".to_string();
         }
         if self.hotkey_screenshot.trim().is_empty() {
-            self.hotkey_screenshot = "Alt+A".to_string();
+            self.hotkey_screenshot = "Alt+2".to_string();
         }
         if self.hotkey_click_through.trim().is_empty() {
-            self.hotkey_click_through = "Alt+T".to_string();
+            self.hotkey_click_through = "Alt+3".to_string();
         }
         self.passthrough_opacity = self.passthrough_opacity.clamp(0.35, 0.95);
         self.window_width = self.window_width.clamp(340, 1200);
@@ -114,11 +114,30 @@ pub fn resolve_config_path(fallback_dir: Option<PathBuf>) -> PathBuf {
 }
 
 pub fn load_config(path: &Path) -> OverlayConfig {
-    fs::read_to_string(path)
+    let mut cfg = fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str::<OverlayConfig>(&s).ok())
         .map(OverlayConfig::sanitized)
-        .unwrap_or_default()
+        .unwrap_or_default();
+
+    let mut migrated = false;
+    if cfg.server_url == "https://wow.gitdo.net" {
+        cfg.server_url = "https://wow.gitdo.net:8443".to_string();
+        migrated = true;
+    }
+    if cfg.hotkey_toggle == "Alt+Q"
+        && cfg.hotkey_screenshot == "Alt+A"
+        && cfg.hotkey_click_through == "Alt+T"
+    {
+        cfg.hotkey_toggle = "Alt+1".to_string();
+        cfg.hotkey_screenshot = "Alt+2".to_string();
+        cfg.hotkey_click_through = "Alt+3".to_string();
+        migrated = true;
+    }
+    if migrated && path.exists() {
+        let _ = save_config(path, &cfg);
+    }
+    cfg
 }
 
 pub fn save_config(path: &Path, cfg: &OverlayConfig) -> Result<(), String> {

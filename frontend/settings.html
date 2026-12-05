@@ -247,7 +247,7 @@
       document.querySelectorAll('.hk-input').forEach(inp => {
         inp.addEventListener('focus', () => {
           inp.classList.add('recording');
-          setStatus('请直接按下想要的组合键（如 Alt+Q / Ctrl+Shift+A）…');
+          setStatus('请直接按下想要的组合键（如 Alt+1 / Ctrl+Shift+2）…');
         });
         inp.addEventListener('blur', () => {
           inp.classList.remove('recording');
@@ -289,9 +289,9 @@
           passcode: $('passcode').value.trim(),
           identity: $('identity').value.trim(),
           scope: $('scope').value,
-          hotkey_toggle: $('hotkey_toggle').value.trim() || 'Alt+Q',
-          hotkey_screenshot: $('hotkey_screenshot').value.trim() || 'Alt+A',
-          hotkey_click_through: $('hotkey_click_through').value.trim() || 'Alt+T',
+          hotkey_toggle: $('hotkey_toggle').value.trim() || 'Alt+1',
+          hotkey_screenshot: $('hotkey_screenshot').value.trim() || 'Alt+2',
+          hotkey_click_through: $('hotkey_click_through').value.trim() || 'Alt+3',
           passthrough_opacity: Number($('passthrough_opacity').value || 72) / 100,
         };
         try {
@@ -311,9 +311,9 @@
           $('passcode').value = cfg.passcode || '';
           $('identity').value = cfg.identity || '';
           $('scope').value = cfg.scope === 'guild' ? 'guild' : 'personal';
-          $('hotkey_toggle').value = cfg.hotkey_toggle || 'Alt+Q';
-          $('hotkey_screenshot').value = cfg.hotkey_screenshot || 'Alt+A';
-          $('hotkey_click_through').value = cfg.hotkey_click_through || 'Alt+T';
+          $('hotkey_toggle').value = cfg.hotkey_toggle || 'Alt+1';
+          $('hotkey_screenshot').value = cfg.hotkey_screenshot || 'Alt+2';
+          $('hotkey_click_through').value = cfg.hotkey_click_through || 'Alt+3';
           const op = Math.round((cfg.passthrough_opacity ?? 0.72) * 100);
           $('passthrough_opacity').value = String(op);
           $('opacityVal').textContent = `${op}%`;
