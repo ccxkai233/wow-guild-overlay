@@ -611,6 +611,13 @@ fn cancel_screenshot(app: AppHandle, state: State<'_, AppState>) {
 }
 
 #[tauri::command]
+fn start_drag(window: WebviewWindow) -> Result<(), String> {
+    window
+        .start_dragging()
+        .map_err(|e| format!("拖动窗口失败: {e}"))
+}
+
+#[tauri::command]
 fn hide_overlay(app: AppHandle) {
     hide_overlay_internal(&app);
 }
@@ -795,6 +802,7 @@ pub fn run() {
             get_pending_screenshot,
             complete_screenshot,
             cancel_screenshot,
+            start_drag,
             hide_overlay,
             toggle_overlay,
             toggle_click_through,

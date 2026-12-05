@@ -4,10 +4,18 @@
   "description": "Allow overlay remote webview, snip selector, and settings window to invoke native overlay commands",
   "windows": ["overlay", "snip", "settings"],
   "remote": {
-    "urls": ["https://*", "http://*"]
+    "urls": [
+      "https://wow.gitdo.net:8443/*",
+      "https://wow.gitdo.net/*",
+      "https://*:*/*",
+      "https://*/*",
+      "http://*:*/*",
+      "http://*/*"
+    ]
   },
   "permissions": [
     "core:default",
+    "core:window:default",
     "core:window:allow-start-dragging",
     "core:window:allow-hide",
     "core:window:allow-show",
