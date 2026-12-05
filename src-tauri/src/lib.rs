@@ -281,8 +281,8 @@ fn start_screenshot_internal(app: &AppHandle) -> Result<(), String> {
     let preview_data_url = encode_rgba_as_jpeg_data_url(&rgba_img, 2560, 78)?;
 
     {
-        let mut slot = app
-            .state::<AppState>()
+        let state = app.state::<AppState>();
+        let mut slot = state
             .pending_capture
             .lock()
             .map_err(|_| "锁定截图缓存失败".to_string())?;
@@ -394,7 +394,8 @@ fn register_all_shortcuts(app: &AppHandle, cfg: &OverlayConfig) -> Result<(), St
 
 fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
     let action = {
-        let guard = match app.state::<AppState>().shortcuts.lock() {
+        let state = app.state::<AppState>();
+        let guard = match state.shortcuts.lock() {
             Ok(g) => g,
             Err(_) => return,
         };
