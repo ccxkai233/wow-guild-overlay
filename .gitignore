@@ -1,0 +1,6 @@
+/src-tauri/target/
+/dist/
+wow-guild-overlay.json
+*.log
+.DS_Store
+Thumbs.db

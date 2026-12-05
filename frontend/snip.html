@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>游戏截图框选</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #050811;
+      cursor: crosshair;
+      font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    }
+    #bg {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: fill;
+      display: block;
+      pointer-events: none;
+    }
+    #dim {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 9, 18, 0.48);
+      pointer-events: none;
+    }
+    #sel {
+      position: fixed;
+      display: none;
+      border: 2px solid #f2cb72;
+      box-shadow: 0 0 0 99999px rgba(5, 9, 18, 0.56), inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+      pointer-events: none;
+      z-index: 10;
+    }
+    #sizeTag {
+      position: fixed;
+      display: none;
+      z-index: 20;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(11, 16, 29, 0.92);
+      border: 1px solid rgba(229, 190, 107, 0.5);
+      color: #fae09e;
+      font-size: 12px;
+      font-weight: 600;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    #hintBar {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(11, 16, 29, 0.9);
+      border: 1px solid rgba(229, 190, 107, 0.45);
+      color: #edf2fb;
+      font-size: 12.5px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      pointer-events: auto;
+    }
+    #hintBar kbd {
+      background: rgba(229, 190, 107, 0.18);
+      border: 1px solid rgba(229, 190, 107, 0.42);
+      color: #fce2a6;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: inherit;
+      font-size: 11.5px;
+    }
+    .hint-btn {
+      appearance: none;
+      border: 1px solid rgba(229, 190, 107, 0.45);
+      background: rgba(229, 190, 107, 0.16);
+      color: #fce2a6;
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .hint-btn:hover {
+      background: rgba(229, 190, 107, 0.3);
+    }
+    .hint-btn.cancel {
+      border-color: rgba(148, 163, 184, 0.35);
+      background: rgba(255, 255, 255, 0.06);
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <img id="bg" alt="" />
+  <div id="dim"></div>
+  <div id="sel"></div>
+  <div id="sizeTag"></div>
+  <div id="hintBar">
+    <span>左键拖拽框选游戏画面，松手立即提问</span>
+    <button id="fullBtn" class="hint-btn" type="button">截取全屏 (<kbd>F</kbd>)</button>
+    <button id="cancelBtn" class="hint-btn cancel" type="button">取消 (<kbd>Esc</kbd>)</button>
+  </div>
+
+  <script>
+    (function () {
+      const inv = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
+      const bg = document.getElementById('bg');
+      const dim = document.getElementById('dim');
+      const sel = document.getElementById('sel');
+      const sizeTag = document.getElementById('sizeTag');
+      const hintBar = document.getElementById('hintBar');
+
+      let physW = window.innerWidth;
+      let physH = window.innerHeight;
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let curX = 0;
+      let curY = 0;
+      let submitting = false;
+
+      async function cancel() {
+        if (submitting) return;
+        submitting = true;
+        try { await inv('cancel_screenshot'); } catch {}
+      }
+
+      async function commitNorm(rx, ry, rw, rh) {
+        if (submitting) return;
+        submitting = true;
+        try {
+          await inv('complete_screenshot', { rx, ry, rw, rh });
+        } catch (err) {
+          console.error(err);
+          submitting = false;
+          cancel();
+        }
+      }
+
+      async function init() {
+        try {
+          const data = await inv('get_pending_screenshot');
+          if (data && data.preview_data_url) {
+            bg.src = data.preview_data_url;
+            physW = data.width || physW;
+            physH = data.height || physH;
+          }
+        } catch (err) {
+          console.error('load screenshot failed:', err);
+          cancel();
+        }
+      }
+
+      function renderRect() {
+        const x = Math.min(startX, curX);
+        const y = Math.min(startY, curY);
+        const w = Math.abs(curX - startX);
+        const h = Math.abs(curY - startY);
+        sel.style.display = 'block';
+        sel.style.left = x + 'px';
+        sel.style.top = y + 'px';
+        sel.style.width = w + 'px';
+        sel.style.height = h + 'px';
+        dim.style.display = 'none';
+
+        const pw = Math.round((w / Math.max(1, window.innerWidth)) * physW);
+        const ph = Math.round((h / Math.max(1, window.innerHeight)) * physH);
+        sizeTag.style.display = 'block';
+        sizeTag.textContent = `${pw} × ${ph}`;
+        const tagTop = y > 34 ? y - 28 : y + h + 8;
+        sizeTag.style.left = Math.min(window.innerWidth - 110, Math.max(8, x)) + 'px';
+        sizeTag.style.top = Math.min(window.innerHeight - 30, Math.max(8, tagTop)) + 'px';
+      }
+
+      document.addEventListener('mousedown', e => {
+        if (e.button === 2) {
+          e.preventDefault();
+          cancel();
+          return;
+        }
+        if (e.button !== 0) return;
+        if (hintBar.contains(e.target)) return;
+        dragging = true;
+        startX = curX = e.clientX;
+        startY = curY = e.clientY;
+        hintBar.style.opacity = '0.25';
+        renderRect();
+      });
+
+      document.addEventListener('mousemove', e => {
+        if (!dragging) return;
+        curX = e.clientX;
+        curY = e.clientY;
+        renderRect();
+      });
+
+      document.addEventListener('mouseup', e => {
+        if (!dragging || e.button !== 0) return;
+        dragging = false;
+        curX = e.clientX;
+        curY = e.clientY;
+        const x = Math.min(startX, curX);
+        const y = Math.min(startY, curY);
+        const w = Math.abs(curX - startX);
+        const h = Math.abs(curY - startY);
+        if (w < 12 || h < 12) {
+          sel.style.display = 'none';
+          sizeTag.style.display = 'none';
+          dim.style.display = 'block';
+          hintBar.style.opacity = '1';
+          return;
+        }
+        const vw = Math.max(1, window.innerWidth);
+        const vh = Math.max(1, window.innerHeight);
+        commitNorm(x / vw, y / vh, w / vw, h / vh);
+      });
+
+      document.addEventListener('contextmenu', e => {
+        e.preventDefault();
+        cancel();
+      });
+
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          cancel();
+        } else if (e.key === 'f' || e.key === 'F' || e.key === 'Enter') {
+          e.preventDefault();
+          commitNorm(0, 0, 1, 1);
+        }
+      });
+
+      document.getElementById('fullBtn').addEventListener('click', () => commitNorm(0, 0, 1, 1));
+      document.getElementById('cancelBtn').addEventListener('click', () => cancel());
+
+      init();
+    })();
+  </script>
+</body>
+</html>

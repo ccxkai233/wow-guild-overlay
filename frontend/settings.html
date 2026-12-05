@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>艾泽拉斯酒馆悬浮窗 · 设置</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #0b101d;
+      color: #e6edf7;
+      font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      font-size: 13.5px;
+    }
+    .wrap {
+      padding: 18px 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .head {
+      border-bottom: 1px solid rgba(229, 190, 107, 0.24);
+      padding-bottom: 12px;
+    }
+    .eyebrow {
+      font-size: 10.5px;
+      letter-spacing: 0.14em;
+      color: #d8ae58;
+      font-weight: 700;
+    }
+    h1 {
+      margin: 4px 0 3px;
+      font-size: 18px;
+      color: #fce2a6;
+    }
+    .sub {
+      margin: 0;
+      color: #93a4bd;
+      font-size: 12px;
+    }
+    .group {
+      background: rgba(17, 25, 43, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .group-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #e5be6b;
+      letter-spacing: 0.04em;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12.5px;
+      color: #c8d4e6;
+    }
+    .row2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    input[type="text"], input[type="password"], select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      background: rgba(9, 14, 25, 0.92);
+      color: #f1f5f9;
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: #e5be6b;
+      box-shadow: 0 0 0 2px rgba(229, 190, 107, 0.16);
+    }
+    .hk-input {
+      font-family: ui-monospace, Consolas, monospace;
+      color: #fde68a !important;
+      cursor: pointer;
+    }
+    .hk-input.recording {
+      border-color: #38bdf8 !important;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28) !important;
+      color: #7dd3fc !important;
+    }
+    .range-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: #e5be6b;
+    }
+    .val-pill {
+      min-width: 44px;
+      text-align: right;
+      font-weight: 700;
+      color: #fce2a6;
+    }
+    .tip {
+      font-size: 11.5px;
+      color: #889ab5;
+      line-height: 1.45;
+    }
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 2px;
+    }
+    #statusMsg {
+      font-size: 12px;
+      color: #6ee7b7;
+      min-height: 18px;
+      flex: 1;
+    }
+    #statusMsg.err {
+      color: #fca5a5;
+    }
+    .btns {
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      appearance: none;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e2e8f0;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 16px;
+      border-radius: 9px;
+      cursor: pointer;
+    }
+    button.gold {
+      background: linear-gradient(135deg, #d7a64d, #f1cf7a);
+      border-color: #f6dc9b;
+      color: #1a1204;
+    }
+    button:hover {
+      filter: brightness(1.06);
+    }
+  </style>
+</head>
+<body>
+  <form id="cfgForm" class="wrap">
+    <div class="head">
+      <div class="eyebrow">AZEROTH TAVERN · OVERLAY</div>
+      <h1>酒馆悬浮窗设置</h1>
+      <p class="sub">绿色便携配置，自动保存在程序同目录 wow-guild-overlay.json</p>
+    </div>
+
+    <div class="group">
+      <div class="group-title">主站连接与身份同步</div>
+      <label>主站地址
+        <input id="server_url" type="text" placeholder="https://wow.gitdo.net" required />
+      </label>
+      <div class="row2">
+        <label>公会访问口令（可选）
+          <input id="passcode" type="text" placeholder="填入后免密直进浮窗" />
+        </label>
+        <label>默认角色昵称（可选）
+          <input id="identity" type="text" placeholder="留空沿用网页当前角色" />
+        </label>
+      </div>
+      <label>默认启动频道
+        <select id="scope">
+          <option value="personal">个人专属频道（不打扰公会大厅）</option>
+          <option value="guild">公会公共大厅（全团实时共享）</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="group">
+      <div class="group-title">全局快捷键（点击输入框后直接按组合键录制）</div>
+      <div class="row2">
+        <label>呼出 / 隐藏悬浮窗
+          <input id="hotkey_toggle" class="hk-input" type="text" readonly />
+        </label>
+        <label>框选游戏截图提问
+          <input id="hotkey_screenshot" class="hk-input" type="text" readonly />
+        </label>
+      </div>
+      <label>半透明鼠标穿透挂机模式
+        <input id="hotkey_click_through" class="hk-input" type="text" readonly />
+      </label>
+      <label>穿透挂机模式不透明度
+        <div class="range-row">
+          <input id="passthrough_opacity" type="range" min="35" max="95" step="1" value="72" />
+          <span id="opacityVal" class="val-pill">72%</span>
+        </div>
+      </label>
+      <div class="tip">提示：魔兽世界需设为「窗口化（全屏）」（正式服默认）。仅使用系统标准置顶、热键与桌面截屏，不注入游戏进程。</div>
+    </div>
+
+    <div class="footer">
+      <div id="statusMsg"></div>
+      <div class="btns">
+        <button id="closeBtn" type="button">关闭</button>
+        <button id="saveBtn" type="submit" class="gold">保存并生效</button>
+      </div>
+    </div>
+  </form>
+
+  <script>
+    (function () {
+      const inv = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
+      const getCurrentWindow = window.__TAURI__?.window?.getCurrentWindow;
+      const $ = id => document.getElementById(id);
+      const statusMsg = $('statusMsg');
+      let loadedCfg = null;
+
+      function setStatus(text, isErr = false) {
+        statusMsg.textContent = text || '';
+        statusMsg.classList.toggle('err', Boolean(isErr));
+      }
+
+      function normalizeKey(e) {
+        const mods = [];
+        if (e.ctrlKey) mods.push('Ctrl');
+        if (e.altKey) mods.push('Alt');
+        if (e.shiftKey) mods.push('Shift');
+        if (e.metaKey) mods.push('Super');
+        const code = e.code || '';
+        let key = '';
+        if (/^Key([A-Z])$/.test(code)) key = code.slice(3);
+        else if (/^Digit([0-9])$/.test(code)) key = code.slice(5);
+        else if (/^F([1-9]|1[0-2])$/.test(code)) key = code;
+        else if (code === 'Backquote') key = '`';
+        else if (code === 'Space') key = 'Space';
+        else if (code === 'Tab') key = 'Tab';
+        if (!mods.length || !key) return '';
+        return [...mods, key].join('+');
+      }
+
+      document.querySelectorAll('.hk-input').forEach(inp => {
+        inp.addEventListener('focus', () => {
+          inp.classList.add('recording');
+          setStatus('请直接按下想要的组合键（如 Alt+Q / Ctrl+Shift+A）…');
+        });
+        inp.addEventListener('blur', () => {
+          inp.classList.remove('recording');
+        });
+        inp.addEventListener('keydown', e => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === 'Escape') {
+            inp.blur();
+            setStatus('');
+            return;
+          }
+          const combo = normalizeKey(e);
+          if (!combo) return;
+          inp.value = combo;
+          inp.blur();
+          setStatus(`已录制：${combo}（点击“保存并生效”应用）`);
+        });
+      });
+
+      $('passthrough_opacity').addEventListener('input', e => {
+        $('opacityVal').textContent = `${e.target.value}%`;
+      });
+
+      $('closeBtn').addEventListener('click', () => {
+        if (typeof getCurrentWindow === 'function') {
+          getCurrentWindow().close();
+        } else {
+          window.close();
+        }
+      });
+
+      $('cfgForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        setStatus('正在保存并重新注册热键…');
+        const next = {
+          ...(loadedCfg || {}),
+          server_url: $('server_url').value.trim(),
+          passcode: $('passcode').value.trim(),
+          identity: $('identity').value.trim(),
+          scope: $('scope').value,
+          hotkey_toggle: $('hotkey_toggle').value.trim() || 'Alt+Q',
+          hotkey_screenshot: $('hotkey_screenshot').value.trim() || 'Alt+A',
+          hotkey_click_through: $('hotkey_click_through').value.trim() || 'Alt+T',
+          passthrough_opacity: Number($('passthrough_opacity').value || 72) / 100,
+        };
+        try {
+          const msg = await inv('save_config', { next });
+          loadedCfg = next;
+          setStatus(msg || '已保存并立即生效');
+        } catch (err) {
+          setStatus(String(err || '保存失败'), true);
+        }
+      });
+
+      async function load() {
+        try {
+          const cfg = await inv('get_config');
+          loadedCfg = cfg;
+          $('server_url').value = cfg.server_url || 'https://wow.gitdo.net';
+          $('passcode').value = cfg.passcode || '';
+          $('identity').value = cfg.identity || '';
+          $('scope').value = cfg.scope === 'guild' ? 'guild' : 'personal';
+          $('hotkey_toggle').value = cfg.hotkey_toggle || 'Alt+Q';
+          $('hotkey_screenshot').value = cfg.hotkey_screenshot || 'Alt+A';
+          $('hotkey_click_through').value = cfg.hotkey_click_through || 'Alt+T';
+          const op = Math.round((cfg.passthrough_opacity ?? 0.72) * 100);
+          $('passthrough_opacity').value = String(op);
+          $('opacityVal').textContent = `${op}%`;
+        } catch (err) {
+          setStatus('读取配置失败：' + err, true);
+        }
+      }
+
+      load();
+    })();
+  </script>
+</body>
+</html>

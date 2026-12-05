@@ -1,0 +1,47 @@
+name: Build Windows Portable Overlay
+
+on:
+  push:
+    branches: ["main", "master"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Build single-file portable .exe
+        shell: pwsh
+        run: |
+          cargo build --manifest-path src-tauri/Cargo.toml --release
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "src-tauri/target/release/wow-guild-overlay.exe" "dist/wow-guild-overlay.exe"
+          Get-Item "dist/wow-guild-overlay.exe" | Select-Object Name, Length
+
+      - name: Upload portable .exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wow-guild-overlay-windows-x64
+          path: dist/wow-guild-overlay.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/wow-guild-overlay.exe
+          generate_release_notes: true

@@ -1,0 +1,801 @@
+mod config;
+mod win_native;
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use config::{load_config, resolve_config_path, save_config as persist_config, OverlayConfig};
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::{crop_imm, resize, FilterType};
+use image::{DynamicImage, ExtendedColorType, RgbaImage};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
+
+struct PendingCapture {
+    image: RgbaImage,
+    preview_data_url: String,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Default)]
+struct RegisteredShortcuts {
+    toggle: Option<Shortcut>,
+    screenshot: Option<Shortcut>,
+    click_through: Option<Shortcut>,
+}
+
+struct AppState {
+    config: Mutex<OverlayConfig>,
+    config_path: PathBuf,
+    last_foreground_hwnd: Mutex<isize>,
+    click_through: Mutex<bool>,
+    pending_capture: Mutex<Option<PendingCapture>>,
+    shortcuts: Mutex<RegisteredShortcuts>,
+}
+
+#[derive(Serialize)]
+struct PendingScreenshotPayload {
+    preview_data_url: String,
+    width: u32,
+    height: u32,
+}
+
+#[cfg(windows)]
+fn window_hwnd_raw(win: &WebviewWindow) -> isize {
+    win.hwnd().map(|h| h.0 as isize).unwrap_or(0)
+}
+
+#[cfg(not(windows))]
+fn window_hwnd_raw(_win: &WebviewWindow) -> isize {
+    0
+}
+
+fn is_own_hwnd(app: &AppHandle, hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    app.webview_windows()
+        .values()
+        .any(|w| window_hwnd_raw(w) == hwnd)
+}
+
+fn remember_external_foreground(app: &AppHandle) {
+    let fg = win_native::get_foreground_hwnd();
+    if fg != 0 && !is_own_hwnd(app, fg) {
+        if let Ok(mut guard) = app.state::<AppState>().last_foreground_hwnd.lock() {
+            *guard = fg;
+        }
+    }
+}
+
+fn restore_external_foreground(app: &AppHandle) {
+    let hwnd = app
+        .state::<AppState>()
+        .last_foreground_hwnd
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(0);
+    if hwnd != 0 && !is_own_hwnd(app, hwnd) {
+        win_native::restore_foreground_hwnd(hwnd);
+    }
+}
+
+fn encode_rgba_as_jpeg_data_url(img: &RgbaImage, max_edge: u32, quality: u8) -> Result<String, String> {
+    let (w, h) = img.dimensions();
+    let resized: RgbaImage = if max_edge > 0 && (w > max_edge || h > max_edge) {
+        let scale = (max_edge as f64) / (w.max(h) as f64);
+        let nw = ((w as f64) * scale).round().max(1.0) as u32;
+        let nh = ((h as f64) * scale).round().max(1.0) as u32;
+        resize(img, nw, nh, FilterType::Triangle)
+    } else {
+        img.clone()
+    };
+
+    let rgb = DynamicImage::ImageRgba8(resized).to_rgb8();
+    let mut out = Vec::with_capacity((rgb.width() as usize * rgb.height() as usize) / 4);
+    let mut enc = JpegEncoder::new_with_quality(&mut out, quality);
+    enc.encode(rgb.as_raw(), rgb.width(), rgb.height(), ExtendedColorType::Rgb8)
+        .map_err(|e| format!("JPEG 编码失败: {e}"))?;
+    Ok(format!("data:image/jpeg;base64,{}", BASE64.encode(&out)))
+}
+
+fn save_overlay_bounds(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+    let pos = win.outer_position().ok();
+    let size = win.inner_size().ok();
+    let state = app.state::<AppState>();
+    let mut cfg = match state.config.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    if let Some(p) = pos {
+        cfg.window_x = Some(p.x);
+        cfg.window_y = Some(p.y);
+    }
+    if let Some(s) = size {
+        let lw = ((s.width as f64) / scale).round() as u32;
+        let lh = ((s.height as f64) / scale).round() as u32;
+        if lw >= 340 && lh >= 420 {
+            cfg.window_width = lw.clamp(340, 1200);
+            cfg.window_height = lh.clamp(420, 1200);
+        }
+    }
+    let _ = persist_config(&state.config_path, &cfg);
+}
+
+fn apply_click_through_state(app: &AppHandle, enabled: bool) {
+    let state = app.state::<AppState>();
+    if let Ok(mut g) = state.click_through.lock() {
+        *g = enabled;
+    }
+    let opacity = state
+        .config
+        .lock()
+        .map(|c| c.passthrough_opacity)
+        .unwrap_or(0.72);
+    if let Some(win) = app.get_webview_window("overlay") {
+        let _ = win.set_ignore_cursor_events(enabled);
+        let op_str = if enabled {
+            format!("{:.2}", opacity.clamp(0.35, 0.95))
+        } else {
+            "1".to_string()
+        };
+        let js = format!(
+            "document.documentElement.style.opacity='{op_str}'; window.WowOverlay && window.WowOverlay.setClickThroughState({enabled});"
+        );
+        let _ = win.eval(&js);
+        if enabled {
+            restore_external_foreground(app);
+        }
+    }
+}
+
+fn ensure_overlay_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    if let Some(win) = app.get_webview_window("overlay") {
+        return Ok(win);
+    }
+    let cfg = app
+        .state::<AppState>()
+        .config
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let url = cfg.build_overlay_url()?;
+    let mut builder = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::External(url))
+        .title("艾泽拉斯酒馆悬浮窗")
+        .inner_size(cfg.window_width as f64, cfg.window_height as f64)
+        .min_inner_size(340.0, 420.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(true)
+        .visible(false);
+
+    if cfg.window_x.is_none() || cfg.window_y.is_none() {
+        builder = builder.center();
+    }
+
+    let win = builder
+        .build()
+        .map_err(|e| format!("创建悬浮窗失败: {e}"))?;
+
+    if let (Some(x), Some(y)) = (cfg.window_x, cfg.window_y) {
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+
+    let app_handle = app.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            hide_overlay_internal(&app_handle);
+        }
+    });
+
+    Ok(win)
+}
+
+fn show_overlay_internal(app: &AppHandle, disable_click_through: bool) -> Result<WebviewWindow, String> {
+    remember_external_foreground(app);
+    let win = ensure_overlay_window(app)?;
+    if disable_click_through {
+        let was_ct = app
+            .state::<AppState>()
+            .click_through
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(false);
+        if was_ct {
+            apply_click_through_state(app, false);
+        }
+    }
+    let _ = win.show();
+    let _ = win.unminimize();
+    let _ = win.set_always_on_top(true);
+    let _ = win.set_focus();
+    let _ = win.eval("window.WowOverlay && window.WowOverlay.focusInput();");
+    Ok(win)
+}
+
+fn hide_overlay_internal(app: &AppHandle) {
+    save_overlay_bounds(app);
+    if let Some(win) = app.get_webview_window("overlay") {
+        let _ = win.hide();
+    }
+    restore_external_foreground(app);
+}
+
+fn toggle_overlay_internal(app: &AppHandle) {
+    let visible = app
+        .get_webview_window("overlay")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let is_ct = app
+        .state::<AppState>()
+        .click_through
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(false);
+
+    if visible && !is_ct {
+        hide_overlay_internal(app);
+    } else {
+        let _ = show_overlay_internal(app, true);
+    }
+}
+
+fn start_screenshot_internal(app: &AppHandle) -> Result<(), String> {
+    // 若已在框选中，直接聚焦框选窗
+    if let Some(existing) = app.get_webview_window("snip") {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    remember_external_foreground(app);
+
+    // 截屏前短暂隐藏悬浮窗，防止把悬浮窗本身截进游戏画面
+    if let Some(ov) = app.get_webview_window("overlay") {
+        if ov.is_visible().unwrap_or(false) {
+            let _ = ov.hide();
+            std::thread::sleep(Duration::from_millis(65));
+        }
+    }
+
+    let captured = win_native::capture_virtual_screen()?;
+    let rgba_img = RgbaImage::from_raw(captured.width, captured.height, captured.rgba)
+        .ok_or_else(|| "构造截屏图像缓冲失败".to_string())?;
+    let preview_data_url = encode_rgba_as_jpeg_data_url(&rgba_img, 2560, 78)?;
+
+    {
+        let mut slot = app
+            .state::<AppState>()
+            .pending_capture
+            .lock()
+            .map_err(|_| "锁定截图缓存失败".to_string())?;
+        *slot = Some(PendingCapture {
+            image: rgba_img,
+            preview_data_url,
+            width: captured.width,
+            height: captured.height,
+        });
+    }
+
+    let snip = WebviewWindowBuilder::new(app, "snip", WebviewUrl::App("snip.html".into()))
+        .title("游戏截图框选")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .visible(false)
+        .build()
+        .map_err(|e| format!("创建截图遮罩窗口失败: {e}"))?;
+
+    let _ = snip.set_position(PhysicalPosition::new(captured.vx, captured.vy));
+    let _ = snip.set_size(PhysicalSize::new(captured.width, captured.height));
+    win_native::place_topmost_physical(
+        window_hwnd_raw(&snip),
+        captured.vx,
+        captured.vy,
+        captured.width as i32,
+        captured.height as i32,
+    );
+    let _ = snip.show();
+    let _ = snip.set_focus();
+    Ok(())
+}
+
+fn open_settings_internal(app: &AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let win = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .title("艾泽拉斯酒馆悬浮窗 · 设置")
+        .inner_size(460.0, 620.0)
+        .resizable(false)
+        .always_on_top(true)
+        .center()
+        .build()
+        .map_err(|e| format!("创建设置窗口失败: {e}"))?;
+    let _ = win.set_focus();
+    Ok(())
+}
+
+fn register_all_shortcuts(app: &AppHandle, cfg: &OverlayConfig) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+
+    let mut reg = RegisteredShortcuts::default();
+    let mut errors: Vec<String> = Vec::new();
+
+    match cfg.hotkey_toggle.parse::<Shortcut>() {
+        Ok(sc) => {
+            if let Err(e) = gs.register(sc) {
+                errors.push(format!("呼出热键 {} 注册失败: {e}", cfg.hotkey_toggle));
+            } else {
+                reg.toggle = Some(sc);
+            }
+        }
+        Err(e) => errors.push(format!("呼出热键 {} 格式无效: {e:?}", cfg.hotkey_toggle)),
+    }
+
+    match cfg.hotkey_screenshot.parse::<Shortcut>() {
+        Ok(sc) => {
+            if let Err(e) = gs.register(sc) {
+                errors.push(format!("截图热键 {} 注册失败: {e}", cfg.hotkey_screenshot));
+            } else {
+                reg.screenshot = Some(sc);
+            }
+        }
+        Err(e) => errors.push(format!("截图热键 {} 格式无效: {e:?}", cfg.hotkey_screenshot)),
+    }
+
+    match cfg.hotkey_click_through.parse::<Shortcut>() {
+        Ok(sc) => {
+            if let Err(e) = gs.register(sc) {
+                errors.push(format!("穿透热键 {} 注册失败: {e}", cfg.hotkey_click_through));
+            } else {
+                reg.click_through = Some(sc);
+            }
+        }
+        Err(e) => errors.push(format!(
+            "穿透热键 {} 格式无效: {e:?}",
+            cfg.hotkey_click_through
+        )),
+    }
+
+    if let Ok(mut guard) = app.state::<AppState>().shortcuts.lock() {
+        *guard = reg;
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("；"))
+    }
+}
+
+fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
+    let action = {
+        let guard = match app.state::<AppState>().shortcuts.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if guard.toggle.as_ref() == Some(shortcut) {
+            1
+        } else if guard.screenshot.as_ref() == Some(shortcut) {
+            2
+        } else if guard.click_through.as_ref() == Some(shortcut) {
+            3
+        } else {
+            0
+        }
+    };
+
+    match action {
+        1 => toggle_overlay_internal(app),
+        2 => {
+            let app_c = app.clone();
+            std::thread::spawn(move || {
+                let _ = start_screenshot_internal(&app_c);
+            });
+        }
+        3 => {
+            let next = !app
+                .state::<AppState>()
+                .click_through
+                .lock()
+                .map(|g| *g)
+                .unwrap_or(false);
+            if next {
+                if let Some(ov) = app.get_webview_window("overlay") {
+                    if !ov.is_visible().unwrap_or(false) {
+                        let _ = ov.show();
+                    }
+                } else {
+                    let _ = ensure_overlay_window(app).map(|w| w.show());
+                }
+            }
+            apply_click_through_state(app, next);
+        }
+        _ => {}
+    }
+}
+
+#[tauri::command]
+fn get_config(state: State<'_, AppState>) -> Result<OverlayConfig, String> {
+    state
+        .config
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "读取配置失败".to_string())
+}
+
+#[tauri::command]
+fn save_config(app: AppHandle, state: State<'_, AppState>, next: OverlayConfig) -> Result<String, String> {
+    let clean = next.sanitized();
+    let prev_url = state
+        .config
+        .lock()
+        .map(|g| g.server_url.clone())
+        .unwrap_or_default();
+
+    persist_config(&state.config_path, &clean)?;
+    if let Ok(mut guard) = state.config.lock() {
+        *guard = clean.clone();
+    }
+
+    let shortcut_warn = register_all_shortcuts(&app, &clean).err();
+
+    if let Some(ov) = app.get_webview_window("overlay") {
+        if prev_url != clean.server_url {
+            if let Ok(url) = clean.build_overlay_url() {
+                let _ = ov.navigate(url);
+            }
+        } else {
+            let payload = serde_json::json!({
+                "passcode": clean.passcode,
+                "identity": clean.identity,
+                "scope": clean.scope,
+            });
+            let js = format!("window.WowOverlay && window.WowOverlay.applyConfig({payload});");
+            let _ = ov.eval(&js);
+        }
+        let is_ct = state.click_through.lock().map(|g| *g).unwrap_or(false);
+        if is_ct {
+            apply_click_through_state(&app, true);
+        }
+    }
+
+    Ok(match shortcut_warn {
+        Some(w) => format!("配置已保存（注意：{w}）"),
+        None => "配置已保存并立即生效".to_string(),
+    })
+}
+
+#[tauri::command]
+fn sync_overlay_prefs(
+    state: State<'_, AppState>,
+    identity: Option<String>,
+    scope: Option<String>,
+) -> Result<(), String> {
+    let mut guard = state
+        .config
+        .lock()
+        .map_err(|_| "锁定配置失败".to_string())?;
+    if let Some(id) = identity {
+        let trimmed = id.trim();
+        if !trimmed.is_empty() {
+            guard.identity = trimmed.to_string();
+        }
+    }
+    if let Some(sc) = scope {
+        guard.scope = if sc == "guild" {
+            "guild".to_string()
+        } else {
+            "personal".to_string()
+        };
+    }
+    persist_config(&state.config_path, &guard)
+}
+
+#[tauri::command]
+fn start_screenshot(app: AppHandle) -> Result<(), String> {
+    std::thread::spawn(move || {
+        let _ = start_screenshot_internal(&app);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn get_pending_screenshot(state: State<'_, AppState>) -> Result<PendingScreenshotPayload, String> {
+    let guard = state
+        .pending_capture
+        .lock()
+        .map_err(|_| "读取截图缓存失败".to_string())?;
+    let cap = guard
+        .as_ref()
+        .ok_or_else(|| "当前没有待裁剪的截图".to_string())?;
+    Ok(PendingScreenshotPayload {
+        preview_data_url: cap.preview_data_url.clone(),
+        width: cap.width,
+        height: cap.height,
+    })
+}
+
+#[tauri::command]
+fn complete_screenshot(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rx: f64,
+    ry: f64,
+    rw: f64,
+    rh: f64,
+) -> Result<(), String> {
+    let cap = state
+        .pending_capture
+        .lock()
+        .map_err(|_| "锁定截图缓存失败".to_string())?
+        .take()
+        .ok_or_else(|| "截图缓存已过期，请重新截屏".to_string())?;
+
+    if let Some(snip) = app.get_webview_window("snip") {
+        let _ = snip.close();
+    }
+
+    let img_w = cap.image.width();
+    let img_h = cap.image.height();
+    let x = (rx.clamp(0.0, 1.0) * (img_w as f64)).round() as u32;
+    let y = (ry.clamp(0.0, 1.0) * (img_h as f64)).round() as u32;
+    let mut w = (rw.clamp(0.0, 1.0) * (img_w as f64)).round() as u32;
+    let mut h = (rh.clamp(0.0, 1.0) * (img_h as f64)).round() as u32;
+
+    let x = x.min(img_w.saturating_sub(1));
+    let y = y.min(img_h.saturating_sub(1));
+    w = w.max(8).min(img_w.saturating_sub(x));
+    h = h.max(8).min(img_h.saturating_sub(y));
+
+    let cropped = crop_imm(&cap.image, x, y, w, h).to_image();
+    let data_url = encode_rgba_as_jpeg_data_url(&cropped, 1600, 86)?;
+
+    let ov = show_overlay_internal(&app, true)?;
+    let url_json = serde_json::to_string(&data_url).map_err(|e| format!("JSON 序列化失败: {e}"))?;
+    let label = format!("游戏框选截图 ({w}×{h})");
+    let label_json = serde_json::to_string(&label).unwrap_or_else(|_| "\"游戏框选截图\"".to_string());
+
+    // 若悬浮窗页面刚打开尚未挂载完 WowOverlay，短轮询重试最多 5 秒，确保截图不丢失
+    let js = format!(
+        r#"(function(u,l){{
+          var tries=0;
+          function go(){{
+            if(window.WowOverlay && typeof window.WowOverlay.injectScreenshot==='function'){{
+              window.WowOverlay.injectScreenshot(u,l);
+              return;
+            }}
+            if(++tries<35) setTimeout(go,150);
+          }}
+          go();
+        }})({url_json},{label_json});"#
+    );
+    let _ = ov.eval(&js);
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_screenshot(app: AppHandle, state: State<'_, AppState>) {
+    if let Ok(mut guard) = state.pending_capture.lock() {
+        *guard = None;
+    }
+    if let Some(snip) = app.get_webview_window("snip") {
+        let _ = snip.close();
+    }
+    restore_external_foreground(&app);
+}
+
+#[tauri::command]
+fn hide_overlay(app: AppHandle) {
+    hide_overlay_internal(&app);
+}
+
+#[tauri::command]
+fn toggle_overlay(app: AppHandle) {
+    toggle_overlay_internal(&app);
+}
+
+#[tauri::command]
+fn toggle_click_through(app: AppHandle, state: State<'_, AppState>) -> bool {
+    let next = !state.click_through.lock().map(|g| *g).unwrap_or(false);
+    apply_click_through_state(&app, next);
+    next
+}
+
+#[tauri::command]
+fn open_settings_window(app: AppHandle) -> Result<(), String> {
+    open_settings_internal(&app)
+}
+
+#[tauri::command]
+fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| format!("打开浏览器失败: {e}"))
+}
+
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let toggle_i = MenuItem::with_id(app, "toggle", "显示 / 隐藏悬浮窗 (Alt+Q)", true, None::<&str>)?;
+    let snip_i = MenuItem::with_id(app, "snip", "框选游戏截图提问 (Alt+A)", true, None::<&str>)?;
+    let ct_i = MenuItem::with_id(app, "click_through", "切换半透明穿透挂机 (Alt+T)", true, None::<&str>)?;
+    let scope_i = MenuItem::with_id(app, "switch_scope", "一键切换 个人专属 / 公会大厅", true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let reload_i = MenuItem::with_id(app, "reload", "刷新悬浮窗页面", true, None::<&str>)?;
+    let settings_i = MenuItem::with_id(app, "settings", "设置（口令 / 热键 / 透明度）…", true, None::<&str>)?;
+    let web_i = MenuItem::with_id(app, "open_web", "在浏览器打开完整网页版", true, None::<&str>)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let quit_i = MenuItem::with_id(app, "quit", "退出酒馆悬浮窗", true, None::<&str>)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &toggle_i,
+            &snip_i,
+            &ct_i,
+            &scope_i,
+            &sep1,
+            &reload_i,
+            &settings_i,
+            &web_i,
+            &sep2,
+            &quit_i,
+        ],
+    )?;
+
+    let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+        .menu(&menu)
+        .tooltip("艾泽拉斯酒馆悬浮窗（Alt+Q 呼出 · Alt+A 截图 · Alt+T 穿透）")
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "toggle" => toggle_overlay_internal(app),
+            "snip" => {
+                let app_c = app.clone();
+                std::thread::spawn(move || {
+                    let _ = start_screenshot_internal(&app_c);
+                });
+            }
+            "click_through" => {
+                let next = !app
+                    .state::<AppState>()
+                    .click_through
+                    .lock()
+                    .map(|g| *g)
+                    .unwrap_or(false);
+                if next {
+                    if let Some(ov) = app.get_webview_window("overlay") {
+                        let _ = ov.show();
+                    }
+                }
+                apply_click_through_state(app, next);
+            }
+            "switch_scope" => {
+                if let Some(ov) = app.get_webview_window("overlay") {
+                    let _ = ov.eval("window.WowOverlay && window.WowOverlay.toggleScope();");
+                }
+            }
+            "reload" => {
+                let cfg = app
+                    .state::<AppState>()
+                    .config
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                if let (Some(ov), Ok(url)) = (app.get_webview_window("overlay"), cfg.build_overlay_url()) {
+                    let _ = ov.navigate(url);
+                }
+            }
+            "settings" => {
+                let _ = open_settings_internal(app);
+            }
+            "open_web" => {
+                let url = app
+                    .state::<AppState>()
+                    .config
+                    .lock()
+                    .map(|g| g.server_url.clone())
+                    .unwrap_or_else(|_| "https://wow.gitdo.net".to_string());
+                let _ = app.opener().open_url(url, None::<&str>);
+            }
+            "quit" => {
+                save_overlay_bounds(app);
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                toggle_overlay_internal(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        tray_builder = tray_builder.icon(icon);
+    }
+    let _ = tray_builder.build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        handle_global_shortcut(app, shortcut);
+                    }
+                })
+                .build(),
+        )
+        .setup(|app| {
+            let fallback_dir = app.path().app_config_dir().ok();
+            let config_path = resolve_config_path(fallback_dir);
+            let cfg = load_config(&config_path);
+
+            app.manage(AppState {
+                config: Mutex::new(cfg.clone()),
+                config_path,
+                last_foreground_hwnd: Mutex::new(0),
+                click_through: Mutex::new(false),
+                pending_capture: Mutex::new(None),
+                shortcuts: Mutex::new(RegisteredShortcuts::default()),
+            });
+
+            setup_tray(app.handle())?;
+            let _ = register_all_shortcuts(app.handle(), &cfg);
+
+            // 启动后直接创建并展示悬浮窗，方便首次确认登录/选角
+            if let Ok(win) = ensure_overlay_window(app.handle()) {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            save_config,
+            sync_overlay_prefs,
+            start_screenshot,
+            get_pending_screenshot,
+            complete_screenshot,
+            cancel_screenshot,
+            hide_overlay,
+            toggle_overlay,
+            toggle_click_through,
+            open_settings_window,
+            open_external_url,
+        ])
+        .run(tauri::generate_context!())
+        .expect("启动艾泽拉斯酒馆悬浮窗失败");
+}
