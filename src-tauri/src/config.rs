@@ -13,11 +13,20 @@ pub struct OverlayConfig {
     pub hotkey_toggle: String,
     pub hotkey_screenshot: String,
     pub hotkey_click_through: String,
+    pub hotkey_tab_notes: String,
+    pub hotkey_tab_auction: String,
+    pub hotkey_tab_coords: String,
+    pub hotkey_tab_raids: String,
+    pub hotkey_tab_roster: String,
+    pub hotkey_toggle_wide: String,
     pub passthrough_opacity: f32,
     pub window_x: Option<i32>,
     pub window_y: Option<i32>,
     pub window_width: u32,
     pub window_height: u32,
+    pub wide_mode: bool,
+    pub wide_width: u32,
+    pub wide_height: u32,
 }
 
 impl Default for OverlayConfig {
@@ -30,11 +39,20 @@ impl Default for OverlayConfig {
             hotkey_toggle: "Alt+1".to_string(),
             hotkey_screenshot: "Alt+2".to_string(),
             hotkey_click_through: "Alt+3".to_string(),
+            hotkey_tab_notes: "Alt+4".to_string(),
+            hotkey_tab_auction: "Alt+5".to_string(),
+            hotkey_tab_coords: "Alt+6".to_string(),
+            hotkey_tab_raids: "Alt+7".to_string(),
+            hotkey_tab_roster: "Alt+8".to_string(),
+            hotkey_toggle_wide: "Alt+0".to_string(),
             passthrough_opacity: 0.72,
             window_x: None,
             window_y: None,
             window_width: 440,
             window_height: 640,
+            wide_mode: false,
+            wide_width: 880,
+            wide_height: 680,
         }
     }
 }
@@ -56,18 +74,23 @@ impl OverlayConfig {
         } else {
             "personal".to_string()
         };
-        if self.hotkey_toggle.trim().is_empty() {
+        self.hotkey_toggle = self.hotkey_toggle.trim().to_string();
+        if self.hotkey_toggle.is_empty() {
             self.hotkey_toggle = "Alt+1".to_string();
         }
-        if self.hotkey_screenshot.trim().is_empty() {
-            self.hotkey_screenshot = "Alt+2".to_string();
-        }
-        if self.hotkey_click_through.trim().is_empty() {
-            self.hotkey_click_through = "Alt+3".to_string();
-        }
+        self.hotkey_screenshot = self.hotkey_screenshot.trim().to_string();
+        self.hotkey_click_through = self.hotkey_click_through.trim().to_string();
+        self.hotkey_tab_notes = self.hotkey_tab_notes.trim().to_string();
+        self.hotkey_tab_auction = self.hotkey_tab_auction.trim().to_string();
+        self.hotkey_tab_coords = self.hotkey_tab_coords.trim().to_string();
+        self.hotkey_tab_raids = self.hotkey_tab_raids.trim().to_string();
+        self.hotkey_tab_roster = self.hotkey_tab_roster.trim().to_string();
+        self.hotkey_toggle_wide = self.hotkey_toggle_wide.trim().to_string();
         self.passthrough_opacity = self.passthrough_opacity.clamp(0.35, 0.95);
         self.window_width = self.window_width.clamp(340, 1200);
         self.window_height = self.window_height.clamp(420, 1200);
+        self.wide_width = self.wide_width.clamp(680, 1600);
+        self.wide_height = self.wide_height.clamp(480, 1200);
         self
     }
 
@@ -85,6 +108,9 @@ impl OverlayConfig {
                 pairs.append_pair("identity", &self.identity);
             }
             pairs.append_pair("scope", &self.scope);
+            if self.wide_mode {
+                pairs.append_pair("wide", "1");
+            }
         }
         Ok(parsed)
     }

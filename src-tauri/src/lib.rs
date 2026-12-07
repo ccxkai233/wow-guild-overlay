@@ -14,8 +14,8 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
@@ -32,6 +32,21 @@ struct RegisteredShortcuts {
     toggle: Option<Shortcut>,
     screenshot: Option<Shortcut>,
     click_through: Option<Shortcut>,
+    tab_notes: Option<Shortcut>,
+    tab_auction: Option<Shortcut>,
+    tab_coords: Option<Shortcut>,
+    tab_raids: Option<Shortcut>,
+    tab_roster: Option<Shortcut>,
+    toggle_wide: Option<Shortcut>,
+}
+
+enum ShortcutAction {
+    None,
+    Toggle,
+    Screenshot,
+    ClickThrough,
+    OpenTab(&'static str),
+    ToggleWide,
 }
 
 struct AppState {
@@ -39,6 +54,7 @@ struct AppState {
     config_path: PathBuf,
     last_foreground_hwnd: Mutex<isize>,
     click_through: Mutex<bool>,
+    active_tab: Mutex<String>,
     pending_capture: Mutex<Option<PendingCapture>>,
     shortcuts: Mutex<RegisteredShortcuts>,
 }
@@ -128,12 +144,60 @@ fn save_overlay_bounds(app: &AppHandle) {
     if let Some(s) = size {
         let lw = ((s.width as f64) / scale).round() as u32;
         let lh = ((s.height as f64) / scale).round() as u32;
-        if lw >= 340 && lh >= 420 {
+        if cfg.wide_mode {
+            if lw >= 680 && lh >= 480 {
+                cfg.wide_width = lw.clamp(680, 1600);
+                cfg.wide_height = lh.clamp(480, 1200);
+            }
+        } else if lw >= 340 && lh >= 420 {
             cfg.window_width = lw.clamp(340, 1200);
             cfg.window_height = lh.clamp(420, 1200);
         }
     }
     let _ = persist_config(&state.config_path, &cfg);
+}
+
+fn apply_wide_mode_state(app: &AppHandle, wide: bool) -> bool {
+    save_overlay_bounds(app);
+    let (target_w, target_h) = {
+        let state = app.state::<AppState>();
+        let mut cfg = match state.config.lock() {
+            Ok(g) => g,
+            Err(_) => return wide,
+        };
+        cfg.wide_mode = wide;
+        let dims = if wide {
+            (cfg.wide_width.clamp(680, 1600), cfg.wide_height.clamp(480, 1200))
+        } else {
+            (
+                cfg.window_width.clamp(340, 1200),
+                cfg.window_height.clamp(420, 1200),
+            )
+        };
+        let _ = persist_config(&state.config_path, &cfg);
+        dims
+    };
+
+    if let Some(win) = app.get_webview_window("overlay") {
+        let _ = win.set_size(LogicalSize::new(target_w as f64, target_h as f64));
+        let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+        let phys_w = ((target_w as f64) * scale).round() as i32;
+        let phys_h = ((target_h as f64) * scale).round() as i32;
+        if let (Some(p), Ok(Some(mon))) = (win.outer_position().ok(), win.current_monitor()) {
+            let mp = mon.position();
+            let ms = mon.size();
+            let max_x = mp.x + (ms.width as i32) - phys_w - 12;
+            let max_y = mp.y + (ms.height as i32) - phys_h - 48;
+            let cx = p.x.min(max_x.max(mp.x)).max(mp.x);
+            let cy = p.y.min(max_y.max(mp.y)).max(mp.y);
+            if cx != p.x || cy != p.y {
+                let _ = win.set_position(PhysicalPosition::new(cx, cy));
+            }
+        }
+        let js = format!("window.WowOverlay && window.WowOverlay.setWideModeState({wide});");
+        let _ = win.eval(&js);
+    }
+    wide
 }
 
 fn apply_click_through_state(app: &AppHandle, enabled: bool) {
@@ -174,9 +238,14 @@ fn ensure_overlay_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .map(|g| g.clone())
         .unwrap_or_default();
     let url = cfg.build_overlay_url()?;
+    let (init_w, init_h) = if cfg.wide_mode {
+        (cfg.wide_width as f64, cfg.wide_height as f64)
+    } else {
+        (cfg.window_width as f64, cfg.window_height as f64)
+    };
     let mut builder = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::External(url))
         .title("艾泽拉斯酒馆悬浮窗")
-        .inner_size(cfg.window_width as f64, cfg.window_height as f64)
+        .inner_size(init_w, init_h)
         .min_inner_size(340.0, 420.0)
         .decorations(false)
         .transparent(true)
@@ -257,6 +326,52 @@ fn toggle_overlay_internal(app: &AppHandle) {
     }
 }
 
+fn open_tab_internal(app: &AppHandle, tab: &str, smart_toggle: bool) {
+    let visible = app
+        .get_webview_window("overlay")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let (is_ct, cur_tab) = {
+        let state = app.state::<AppState>();
+        let ct = state.click_through.lock().map(|g| *g).unwrap_or(false);
+        let tb = state
+            .active_tab
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "chat".to_string());
+        (ct, tb)
+    };
+
+    if smart_toggle && visible && !is_ct && cur_tab == tab {
+        hide_overlay_internal(app);
+        return;
+    }
+
+    if let Ok(ov) = show_overlay_internal(app, true) {
+        {
+            let state = app.state::<AppState>();
+            if let Ok(mut g) = state.active_tab.lock() {
+                *g = tab.to_string();
+            }
+        }
+        let tab_json = serde_json::to_string(tab).unwrap_or_else(|_| "\"chat\"".to_string());
+        let js = format!(
+            r#"(function(t){{
+              var tries=0;
+              function go(){{
+                if(window.WowOverlay && typeof window.WowOverlay.switchTab==='function'){{
+                  window.WowOverlay.switchTab(t);
+                  return;
+                }}
+                if(++tries<35) setTimeout(go,120);
+              }}
+              go();
+            }})({tab_json});"#
+        );
+        let _ = ov.eval(&js);
+    }
+}
+
 fn start_screenshot_internal(app: &AppHandle) -> Result<(), String> {
     // 若已在框选中，直接聚焦框选窗
     if let Some(existing) = app.get_webview_window("snip") {
@@ -328,8 +443,9 @@ fn open_settings_internal(app: &AppHandle) -> Result<(), String> {
     }
     let win = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("艾泽拉斯酒馆悬浮窗 · 设置")
-        .inner_size(460.0, 620.0)
-        .resizable(false)
+        .inner_size(540.0, 740.0)
+        .min_inner_size(460.0, 560.0)
+        .resizable(true)
         .always_on_top(true)
         .center()
         .build()
@@ -338,51 +454,83 @@ fn open_settings_internal(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn try_register_shortcut(
+    app: &AppHandle,
+    raw: &str,
+    label: &str,
+    used: &mut Vec<Shortcut>,
+    errors: &mut Vec<String>,
+) -> Option<Shortcut> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.parse::<Shortcut>() {
+        Ok(sc) => {
+            if used.iter().any(|existing| existing == &sc) {
+                errors.push(format!("{label} {trimmed} 与其他热键重复"));
+                return None;
+            }
+            if let Err(e) = app.global_shortcut().register(sc) {
+                errors.push(format!("{label} {trimmed} 注册失败: {e}"));
+                None
+            } else {
+                used.push(sc);
+                Some(sc)
+            }
+        }
+        Err(e) => {
+            errors.push(format!("{label} {trimmed} 格式无效: {e:?}"));
+            None
+        }
+    }
+}
+
 fn register_all_shortcuts(app: &AppHandle, cfg: &OverlayConfig) -> Result<(), String> {
-    let gs = app.global_shortcut();
-    let _ = gs.unregister_all();
+    let _ = app.global_shortcut().unregister_all();
 
     let mut reg = RegisteredShortcuts::default();
+    let mut used: Vec<Shortcut> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
 
-    match cfg.hotkey_toggle.parse::<Shortcut>() {
-        Ok(sc) => {
-            if let Err(e) = gs.register(sc) {
-                errors.push(format!("呼出热键 {} 注册失败: {e}", cfg.hotkey_toggle));
-            } else {
-                reg.toggle = Some(sc);
-            }
-        }
-        Err(e) => errors.push(format!("呼出热键 {} 格式无效: {e:?}", cfg.hotkey_toggle)),
-    }
+    reg.toggle = try_register_shortcut(app, &cfg.hotkey_toggle, "呼出热键", &mut used, &mut errors);
+    reg.screenshot =
+        try_register_shortcut(app, &cfg.hotkey_screenshot, "截图热键", &mut used, &mut errors);
+    reg.click_through = try_register_shortcut(
+        app,
+        &cfg.hotkey_click_through,
+        "穿透热键",
+        &mut used,
+        &mut errors,
+    );
+    reg.tab_notes =
+        try_register_shortcut(app, &cfg.hotkey_tab_notes, "待办热键", &mut used, &mut errors);
+    reg.tab_auction = try_register_shortcut(
+        app,
+        &cfg.hotkey_tab_auction,
+        "拍卖热键",
+        &mut used,
+        &mut errors,
+    );
+    reg.tab_coords =
+        try_register_shortcut(app, &cfg.hotkey_tab_coords, "地图热键", &mut used, &mut errors);
+    reg.tab_raids =
+        try_register_shortcut(app, &cfg.hotkey_tab_raids, "战报热键", &mut used, &mut errors);
+    reg.tab_roster =
+        try_register_shortcut(app, &cfg.hotkey_tab_roster, "花名册热键", &mut used, &mut errors);
+    reg.toggle_wide = try_register_shortcut(
+        app,
+        &cfg.hotkey_toggle_wide,
+        "宽屏热键",
+        &mut used,
+        &mut errors,
+    );
 
-    match cfg.hotkey_screenshot.parse::<Shortcut>() {
-        Ok(sc) => {
-            if let Err(e) = gs.register(sc) {
-                errors.push(format!("截图热键 {} 注册失败: {e}", cfg.hotkey_screenshot));
-            } else {
-                reg.screenshot = Some(sc);
-            }
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut guard) = state.shortcuts.lock() {
+            *guard = reg;
         }
-        Err(e) => errors.push(format!("截图热键 {} 格式无效: {e:?}", cfg.hotkey_screenshot)),
-    }
-
-    match cfg.hotkey_click_through.parse::<Shortcut>() {
-        Ok(sc) => {
-            if let Err(e) = gs.register(sc) {
-                errors.push(format!("穿透热键 {} 注册失败: {e}", cfg.hotkey_click_through));
-            } else {
-                reg.click_through = Some(sc);
-            }
-        }
-        Err(e) => errors.push(format!(
-            "穿透热键 {} 格式无效: {e:?}",
-            cfg.hotkey_click_through
-        )),
-    }
-
-    if let Ok(mut guard) = app.state::<AppState>().shortcuts.lock() {
-        *guard = reg;
     }
 
     if errors.is_empty() {
@@ -400,25 +548,37 @@ fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
             Err(_) => return,
         };
         if guard.toggle.as_ref() == Some(shortcut) {
-            1
+            ShortcutAction::Toggle
         } else if guard.screenshot.as_ref() == Some(shortcut) {
-            2
+            ShortcutAction::Screenshot
         } else if guard.click_through.as_ref() == Some(shortcut) {
-            3
+            ShortcutAction::ClickThrough
+        } else if guard.tab_notes.as_ref() == Some(shortcut) {
+            ShortcutAction::OpenTab("notes")
+        } else if guard.tab_auction.as_ref() == Some(shortcut) {
+            ShortcutAction::OpenTab("auction")
+        } else if guard.tab_coords.as_ref() == Some(shortcut) {
+            ShortcutAction::OpenTab("coords")
+        } else if guard.tab_raids.as_ref() == Some(shortcut) {
+            ShortcutAction::OpenTab("raids")
+        } else if guard.tab_roster.as_ref() == Some(shortcut) {
+            ShortcutAction::OpenTab("roster")
+        } else if guard.toggle_wide.as_ref() == Some(shortcut) {
+            ShortcutAction::ToggleWide
         } else {
-            0
+            ShortcutAction::None
         }
     };
 
     match action {
-        1 => toggle_overlay_internal(app),
-        2 => {
+        ShortcutAction::Toggle => toggle_overlay_internal(app),
+        ShortcutAction::Screenshot => {
             let app_c = app.clone();
             std::thread::spawn(move || {
                 let _ = start_screenshot_internal(&app_c);
             });
         }
-        3 => {
+        ShortcutAction::ClickThrough => {
             let next = !app
                 .state::<AppState>()
                 .click_through
@@ -436,7 +596,23 @@ fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
             }
             apply_click_through_state(app, next);
         }
-        _ => {}
+        ShortcutAction::OpenTab(tab) => open_tab_internal(app, tab, true),
+        ShortcutAction::ToggleWide => {
+            let next = {
+                let state = app.state::<AppState>();
+                let cur = state.config.lock().map(|c| c.wide_mode).unwrap_or(false);
+                !cur
+            };
+            let visible = app
+                .get_webview_window("overlay")
+                .and_then(|w| w.is_visible().ok())
+                .unwrap_or(false);
+            if !visible {
+                let _ = show_overlay_internal(app, false);
+            }
+            apply_wide_mode_state(app, next);
+        }
+        ShortcutAction::None => {}
     }
 }
 
@@ -451,12 +627,21 @@ fn get_config(state: State<'_, AppState>) -> Result<OverlayConfig, String> {
 
 #[tauri::command]
 fn save_config(app: AppHandle, state: State<'_, AppState>, next: OverlayConfig) -> Result<String, String> {
-    let clean = next.sanitized();
-    let prev_url = state
-        .config
-        .lock()
-        .map(|g| g.server_url.clone())
-        .unwrap_or_default();
+    let (prev_url, prev_cfg) = {
+        let g = state
+            .config
+            .lock()
+            .map_err(|_| "读取当前配置失败".to_string())?;
+        (g.server_url.clone(), g.clone())
+    };
+    let mut clean = next.sanitized();
+    clean.window_x = prev_cfg.window_x;
+    clean.window_y = prev_cfg.window_y;
+    clean.window_width = prev_cfg.window_width;
+    clean.window_height = prev_cfg.window_height;
+    clean.wide_mode = prev_cfg.wide_mode;
+    clean.wide_width = prev_cfg.wide_width;
+    clean.wide_height = prev_cfg.wide_height;
 
     persist_config(&state.config_path, &clean)?;
     if let Ok(mut guard) = state.config.lock() {
@@ -475,6 +660,7 @@ fn save_config(app: AppHandle, state: State<'_, AppState>, next: OverlayConfig) 
                 "passcode": clean.passcode,
                 "identity": clean.identity,
                 "scope": clean.scope,
+                "wideMode": clean.wide_mode,
             });
             let js = format!("window.WowOverlay && window.WowOverlay.applyConfig({payload});");
             let _ = ov.eval(&js);
@@ -635,6 +821,25 @@ fn toggle_click_through(app: AppHandle, state: State<'_, AppState>) -> bool {
 }
 
 #[tauri::command]
+fn toggle_wide_mode(app: AppHandle, state: State<'_, AppState>) -> bool {
+    let next = !state.config.lock().map(|c| c.wide_mode).unwrap_or(false);
+    apply_wide_mode_state(&app, next)
+}
+
+#[tauri::command]
+fn sync_overlay_tab(state: State<'_, AppState>, tab: String) {
+    let clean = tab.trim();
+    if matches!(
+        clean,
+        "chat" | "notes" | "auction" | "coords" | "raids" | "roster" | "library"
+    ) {
+        if let Ok(mut g) = state.active_tab.lock() {
+            *g = clean.to_string();
+        }
+    }
+}
+
+#[tauri::command]
 fn open_settings_window(app: AppHandle) -> Result<(), String> {
     open_settings_internal(&app)
 }
@@ -650,10 +855,18 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let toggle_i = MenuItem::with_id(app, "toggle", "显示 / 隐藏悬浮窗 (Alt+1)", true, None::<&str>)?;
     let snip_i = MenuItem::with_id(app, "snip", "框选游戏截图提问 (Alt+2)", true, None::<&str>)?;
     let ct_i = MenuItem::with_id(app, "click_through", "切换半透明穿透挂机 (Alt+3)", true, None::<&str>)?;
+    let wide_i = MenuItem::with_id(app, "toggle_wide", "切换宽屏 / 窄条布局 (Alt+0)", true, None::<&str>)?;
     let scope_i = MenuItem::with_id(app, "switch_scope", "一键切换 个人专属 / 公会大厅", true, None::<&str>)?;
+    let sep_panels = PredefinedMenuItem::separator(app)?;
+    let tab_chat_i = MenuItem::with_id(app, "tab_chat", "💬 酒馆 AI 问答", true, None::<&str>)?;
+    let tab_notes_i = MenuItem::with_id(app, "tab_notes", "✅ 待办与记事本 (Alt+4)", true, None::<&str>)?;
+    let tab_auction_i = MenuItem::with_id(app, "tab_auction", "💰 拍卖行跨区比价 (Alt+5)", true, None::<&str>)?;
+    let tab_coords_i = MenuItem::with_id(app, "tab_coords", "🗺️ 坐标与 MDT 地图 (Alt+6)", true, None::<&str>)?;
+    let tab_raids_i = MenuItem::with_id(app, "tab_raids", "📊 打本战报可视化 (Alt+7)", true, None::<&str>)?;
+    let tab_roster_i = MenuItem::with_id(app, "tab_roster", "🛡️ 公会正式服花名册 (Alt+8)", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let reload_i = MenuItem::with_id(app, "reload", "刷新悬浮窗页面", true, None::<&str>)?;
-    let settings_i = MenuItem::with_id(app, "settings", "设置（口令 / 热键 / 透明度）…", true, None::<&str>)?;
+    let settings_i = MenuItem::with_id(app, "settings", "设置（热键 / 口令 / 透明度）…", true, None::<&str>)?;
     let web_i = MenuItem::with_id(app, "open_web", "在浏览器打开完整网页版", true, None::<&str>)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit_i = MenuItem::with_id(app, "quit", "退出酒馆悬浮窗", true, None::<&str>)?;
@@ -664,7 +877,15 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             &toggle_i,
             &snip_i,
             &ct_i,
+            &wide_i,
             &scope_i,
+            &sep_panels,
+            &tab_chat_i,
+            &tab_notes_i,
+            &tab_auction_i,
+            &tab_coords_i,
+            &tab_raids_i,
+            &tab_roster_i,
             &sep1,
             &reload_i,
             &settings_i,
@@ -676,7 +897,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
     let mut tray_builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
-        .tooltip("艾泽拉斯酒馆悬浮窗（Alt+1 呼出 · Alt+2 截图 · Alt+3 穿透）")
+        .tooltip("艾泽拉斯酒馆悬浮窗（Alt+1 呼出 · Alt+2 截图 · Alt+4~8 功能面板 · Alt+0 宽屏）")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "toggle" => toggle_overlay_internal(app),
@@ -700,11 +921,32 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 }
                 apply_click_through_state(app, next);
             }
+            "toggle_wide" => {
+                let next = {
+                    let state = app.state::<AppState>();
+                    let cur = state.config.lock().map(|c| c.wide_mode).unwrap_or(false);
+                    !cur
+                };
+                if let Some(ov) = app.get_webview_window("overlay") {
+                    if !ov.is_visible().unwrap_or(false) {
+                        let _ = show_overlay_internal(app, false);
+                    }
+                } else {
+                    let _ = show_overlay_internal(app, false);
+                }
+                apply_wide_mode_state(app, next);
+            }
             "switch_scope" => {
                 if let Some(ov) = app.get_webview_window("overlay") {
                     let _ = ov.eval("window.WowOverlay && window.WowOverlay.toggleScope();");
                 }
             }
+            "tab_chat" => open_tab_internal(app, "chat", false),
+            "tab_notes" => open_tab_internal(app, "notes", false),
+            "tab_auction" => open_tab_internal(app, "auction", false),
+            "tab_coords" => open_tab_internal(app, "coords", false),
+            "tab_raids" => open_tab_internal(app, "raids", false),
+            "tab_roster" => open_tab_internal(app, "roster", false),
             "reload" => {
                 let cfg = app
                     .state::<AppState>()
@@ -779,6 +1021,7 @@ pub fn run() {
                 config_path,
                 last_foreground_hwnd: Mutex::new(0),
                 click_through: Mutex::new(false),
+                active_tab: Mutex::new("chat".to_string()),
                 pending_capture: Mutex::new(None),
                 shortcuts: Mutex::new(RegisteredShortcuts::default()),
             });
@@ -798,6 +1041,7 @@ pub fn run() {
             get_config,
             save_config,
             sync_overlay_prefs,
+            sync_overlay_tab,
             start_screenshot,
             get_pending_screenshot,
             complete_screenshot,
@@ -806,6 +1050,7 @@ pub fn run() {
             hide_overlay,
             toggle_overlay,
             toggle_click_through,
+            toggle_wide_mode,
             open_settings_window,
             open_external_url,
         ])

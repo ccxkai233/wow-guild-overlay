@@ -11,42 +11,48 @@
       background: #0b101d;
       color: #e6edf7;
       font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-      font-size: 13.5px;
+      font-size: 13px;
     }
     .wrap {
-      padding: 18px 20px 22px;
+      padding: 16px 18px 20px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 12px;
     }
     .head {
       border-bottom: 1px solid rgba(229, 190, 107, 0.24);
-      padding-bottom: 12px;
+      padding-bottom: 10px;
     }
     .eyebrow {
-      font-size: 10.5px;
+      font-size: 10px;
       letter-spacing: 0.14em;
       color: #d8ae58;
       font-weight: 700;
     }
     h1 {
-      margin: 4px 0 3px;
-      font-size: 18px;
+      margin: 3px 0 2px;
+      font-size: 17px;
       color: #fce2a6;
     }
     .sub {
       margin: 0;
       color: #93a4bd;
-      font-size: 12px;
+      font-size: 11.5px;
     }
     .group {
-      background: rgba(17, 25, 43, 0.85);
+      background: rgba(17, 25, 43, 0.86);
       border: 1px solid rgba(148, 163, 184, 0.18);
       border-radius: 12px;
-      padding: 12px 14px;
+      padding: 11px 13px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 9px;
+    }
+    .group-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
     }
     .group-title {
       font-size: 12px;
@@ -54,42 +60,91 @@
       color: #e5be6b;
       letter-spacing: 0.04em;
     }
+    .mini-link {
+      appearance: none;
+      border: 1px solid rgba(229, 190, 107, 0.32);
+      background: rgba(229, 190, 107, 0.1);
+      color: #fce2a6;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .mini-link:hover {
+      background: rgba(229, 190, 107, 0.2);
+    }
     label {
       display: flex;
       flex-direction: column;
-      gap: 5px;
-      font-size: 12.5px;
+      gap: 4px;
+      font-size: 12px;
       color: #c8d4e6;
     }
     .row2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 10px;
+      gap: 9px;
     }
     input[type="text"], input[type="password"], select {
       width: 100%;
-      padding: 8px 10px;
+      padding: 7px 9px;
       border-radius: 8px;
       border: 1px solid rgba(148, 163, 184, 0.26);
       background: rgba(9, 14, 25, 0.92);
       color: #f1f5f9;
       font-family: inherit;
-      font-size: 13px;
+      font-size: 12.5px;
       outline: none;
     }
     input:focus, select:focus {
       border-color: #e5be6b;
       box-shadow: 0 0 0 2px rgba(229, 190, 107, 0.16);
     }
+    .hk-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
     .hk-input {
       font-family: ui-monospace, Consolas, monospace;
       color: #fde68a !important;
       cursor: pointer;
+      padding-right: 28px !important;
+    }
+    .hk-input::placeholder {
+      color: #64748b;
+      font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      font-size: 11.5px;
     }
     .hk-input.recording {
       border-color: #38bdf8 !important;
       box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28) !important;
       color: #7dd3fc !important;
+    }
+    .hk-clear {
+      position: absolute;
+      right: 5px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: #889ab5;
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .hk-clear:hover {
+      background: rgba(239, 68, 68, 0.22);
+      color: #fecaca;
     }
     .range-row {
       display: flex;
@@ -109,7 +164,7 @@
     .tip {
       font-size: 11.5px;
       color: #889ab5;
-      line-height: 1.45;
+      line-height: 1.5;
     }
     .footer {
       display: flex;
@@ -131,24 +186,24 @@
       display: flex;
       gap: 8px;
     }
-    button {
+    button.action-btn {
       appearance: none;
       border: 1px solid rgba(148, 163, 184, 0.28);
       background: rgba(255, 255, 255, 0.06);
       color: #e2e8f0;
       font-family: inherit;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
-      padding: 8px 16px;
+      padding: 7px 15px;
       border-radius: 9px;
       cursor: pointer;
     }
-    button.gold {
+    button.action-btn.gold {
       background: linear-gradient(135deg, #d7a64d, #f1cf7a);
       border-color: #f6dc9b;
       color: #1a1204;
     }
-    button:hover {
+    button.action-btn:hover {
       filter: brightness(1.06);
     }
   </style>
@@ -183,32 +238,94 @@
     </div>
 
     <div class="group">
-      <div class="group-title">全局快捷键（点击输入框后直接按组合键录制）</div>
+      <div class="group-head">
+        <div class="group-title">基础操控热键（点击输入框按组合键录制）</div>
+        <button id="resetHotkeysBtn" type="button" class="mini-link">恢复默认热键</button>
+      </div>
       <div class="row2">
-        <label>呼出 / 隐藏悬浮窗
-          <input id="hotkey_toggle" class="hk-input" type="text" readonly />
+        <label>呼出 / 隐藏悬浮窗（必选）
+          <div class="hk-wrap">
+            <input id="hotkey_toggle" class="hk-input" type="text" readonly placeholder="Alt+1" />
+          </div>
         </label>
         <label>框选游戏截图提问
-          <input id="hotkey_screenshot" class="hk-input" type="text" readonly />
+          <div class="hk-wrap">
+            <input id="hotkey_screenshot" class="hk-input" data-optional="1" type="text" readonly placeholder="未绑定（禁用）" />
+            <button type="button" class="hk-clear" data-clear="hotkey_screenshot" title="清空禁用">×</button>
+          </div>
         </label>
       </div>
-      <label>半透明鼠标穿透挂机模式
-        <input id="hotkey_click_through" class="hk-input" type="text" readonly />
-      </label>
+      <div class="row2">
+        <label>半透明鼠标穿透挂机
+          <div class="hk-wrap">
+            <input id="hotkey_click_through" class="hk-input" data-optional="1" type="text" readonly placeholder="未绑定（禁用）" />
+            <button type="button" class="hk-clear" data-clear="hotkey_click_through" title="清空禁用">×</button>
+          </div>
+        </label>
+        <label>宽屏 / 窄条布局切换
+          <div class="hk-wrap">
+            <input id="hotkey_toggle_wide" class="hk-input" data-optional="1" type="text" readonly placeholder="未绑定（禁用）" />
+            <button type="button" class="hk-clear" data-clear="hotkey_toggle_wide" title="清空禁用">×</button>
+          </div>
+        </label>
+      </div>
       <label>穿透挂机模式不透明度
         <div class="range-row">
           <input id="passthrough_opacity" type="range" min="35" max="95" step="1" value="72" />
           <span id="opacityVal" class="val-pill">72%</span>
         </div>
       </label>
-      <div class="tip">提示：魔兽世界需设为「窗口化（全屏）」（正式服默认）。仅使用系统标准置顶、热键与桌面截屏，不注入游戏进程。</div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">功能面板直达热键（同键二次按下可隐藏回游戏；点 × 或按 Backspace 可禁用）</div>
+      <div class="row2">
+        <label>✅ 待办与记事本
+          <div class="hk-wrap">
+            <input id="hotkey_tab_notes" class="hk-input" data-optional="1" type="text" readonly placeholder="未绑定（禁用）" />
+            <button type="button" class="hk-clear" data-clear="hotkey_tab_notes" title="清空禁用">×</button>
+          </div>
+        </label>
+        <label>💰 拍卖行跨区比价
+          <div class="hk-wrap">
+            <input id="hotkey_tab_auction" class="hk-input" data-optional="1" type="text" readonly placeholder="未绑定（禁用）" />
+            <button type="button" class="hk-clear" data-clear="hotkey_tab_auction" title="清空禁用">×</button>
+          </div>
+        </label>
+      </div>
+      <div class="row2">
+        <label>🗺️ 坐标与 MDT 地图
+          <div class="hk-wrap">
+            <input id="hotkey_tab_coords" class="hk-input" data-optional="1" type="text" readonly placeholder="未绑定（禁用）" />
+            <button type="button" class="hk-clear" data-clear="hotkey_tab_coords" title="清空禁用">×</button>
+          </div>
+        </label>
+        <label>📊 打本战报可视化
+          <div class="hk-wrap">
+            <input id="hotkey_tab_raids" class="hk-input" data-optional="1" type="text" readonly placeholder="未绑定（禁用）" />
+            <button type="button" class="hk-clear" data-clear="hotkey_tab_raids" title="清空禁用">×</button>
+          </div>
+        </label>
+      </div>
+      <div class="row2">
+        <label>🛡️ 公会正式服花名册
+          <div class="hk-wrap">
+            <input id="hotkey_tab_roster" class="hk-input" data-optional="1" type="text" readonly placeholder="未绑定（禁用）" />
+            <button type="button" class="hk-clear" data-clear="hotkey_tab_roster" title="清空禁用">×</button>
+          </div>
+        </label>
+        <div class="tip" style="align-self:center;">
+          窗口内还可按 <b>Ctrl+1~6</b> 快速切面板，按 <b>Esc</b> 隐藏并返回魔兽世界。
+        </div>
+      </div>
+      <div class="tip">提示：魔兽世界需设为「窗口化（全屏）」（正式服默认）。仅使用系统标准置顶、热键与桌面截屏，不注入游戏进程。若某按键与游戏技能键位冲突，点右侧 × 留空即可解除占用。</div>
     </div>
 
     <div class="footer">
       <div id="statusMsg"></div>
       <div class="btns">
-        <button id="closeBtn" type="button">关闭</button>
-        <button id="saveBtn" type="submit" class="gold">保存并生效</button>
+        <button id="closeBtn" type="button" class="action-btn">关闭</button>
+        <button id="saveBtn" type="submit" class="action-btn gold">保存并生效</button>
       </div>
     </div>
   </form>
@@ -220,6 +337,18 @@
       const $ = id => document.getElementById(id);
       const statusMsg = $('statusMsg');
       let loadedCfg = null;
+
+      const DEFAULT_HOTKEYS = {
+        hotkey_toggle: 'Alt+1',
+        hotkey_screenshot: 'Alt+2',
+        hotkey_click_through: 'Alt+3',
+        hotkey_tab_notes: 'Alt+4',
+        hotkey_tab_auction: 'Alt+5',
+        hotkey_tab_coords: 'Alt+6',
+        hotkey_tab_raids: 'Alt+7',
+        hotkey_tab_roster: 'Alt+8',
+        hotkey_toggle_wide: 'Alt+0',
+      };
 
       function setStatus(text, isErr = false) {
         statusMsg.textContent = text || '';
@@ -236,8 +365,13 @@
         let key = '';
         if (/^Key([A-Z])$/.test(code)) key = code.slice(3);
         else if (/^Digit([0-9])$/.test(code)) key = code.slice(5);
+        else if (/^Numpad([0-9])$/.test(code)) key = code;
         else if (/^F([1-9]|1[0-2])$/.test(code)) key = code;
-        else if (code === 'Backquote') key = '`';
+        else if (code === 'Backquote') key = 'Backquote';
+        else if (code === 'Minus') key = 'Minus';
+        else if (code === 'Equal') key = 'Equal';
+        else if (code === 'BracketLeft') key = 'BracketLeft';
+        else if (code === 'BracketRight') key = 'BracketRight';
         else if (code === 'Space') key = 'Space';
         else if (code === 'Tab') key = 'Tab';
         if (!mods.length || !key) return '';
@@ -247,7 +381,8 @@
       document.querySelectorAll('.hk-input').forEach(inp => {
         inp.addEventListener('focus', () => {
           inp.classList.add('recording');
-          setStatus('请直接按下想要的组合键（如 Alt+1 / Ctrl+Shift+2）…');
+          const optTip = inp.dataset.optional ? '（按 Backspace 清空禁用）' : '';
+          setStatus(`请直接按下组合键，如 Alt+4 / Ctrl+Shift+2${optTip}…`);
         });
         inp.addEventListener('blur', () => {
           inp.classList.remove('recording');
@@ -260,12 +395,39 @@
             setStatus('');
             return;
           }
+          if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+            if (inp.dataset.optional) {
+              inp.value = '';
+              inp.blur();
+              setStatus('已清空该热键（点击“保存并生效”后禁用）');
+            } else {
+              setStatus('呼出/隐藏为主热键，不可留空', true);
+            }
+            return;
+          }
           const combo = normalizeKey(e);
           if (!combo) return;
           inp.value = combo;
           inp.blur();
           setStatus(`已录制：${combo}（点击“保存并生效”应用）`);
         });
+      });
+
+      document.querySelectorAll('.hk-clear').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.dataset.clear;
+          const inp = targetId ? $(targetId) : null;
+          if (!inp) return;
+          inp.value = '';
+          setStatus('已清空该热键（点击“保存并生效”后禁用）');
+        });
+      });
+
+      $('resetHotkeysBtn').addEventListener('click', () => {
+        Object.entries(DEFAULT_HOTKEYS).forEach(([k, v]) => {
+          if ($(k)) $(k).value = v;
+        });
+        setStatus('已填回全部默认热键（点击“保存并生效”应用）');
       });
 
       $('passthrough_opacity').addEventListener('input', e => {
@@ -290,8 +452,14 @@
           identity: $('identity').value.trim(),
           scope: $('scope').value,
           hotkey_toggle: $('hotkey_toggle').value.trim() || 'Alt+1',
-          hotkey_screenshot: $('hotkey_screenshot').value.trim() || 'Alt+2',
-          hotkey_click_through: $('hotkey_click_through').value.trim() || 'Alt+3',
+          hotkey_screenshot: $('hotkey_screenshot').value.trim(),
+          hotkey_click_through: $('hotkey_click_through').value.trim(),
+          hotkey_tab_notes: $('hotkey_tab_notes').value.trim(),
+          hotkey_tab_auction: $('hotkey_tab_auction').value.trim(),
+          hotkey_tab_coords: $('hotkey_tab_coords').value.trim(),
+          hotkey_tab_raids: $('hotkey_tab_raids').value.trim(),
+          hotkey_tab_roster: $('hotkey_tab_roster').value.trim(),
+          hotkey_toggle_wide: $('hotkey_toggle_wide').value.trim(),
           passthrough_opacity: Number($('passthrough_opacity').value || 72) / 100,
         };
         try {
@@ -312,8 +480,14 @@
           $('identity').value = cfg.identity || '';
           $('scope').value = cfg.scope === 'guild' ? 'guild' : 'personal';
           $('hotkey_toggle').value = cfg.hotkey_toggle || 'Alt+1';
-          $('hotkey_screenshot').value = cfg.hotkey_screenshot || 'Alt+2';
-          $('hotkey_click_through').value = cfg.hotkey_click_through || 'Alt+3';
+          $('hotkey_screenshot').value = cfg.hotkey_screenshot ?? '';
+          $('hotkey_click_through').value = cfg.hotkey_click_through ?? '';
+          $('hotkey_tab_notes').value = cfg.hotkey_tab_notes ?? '';
+          $('hotkey_tab_auction').value = cfg.hotkey_tab_auction ?? '';
+          $('hotkey_tab_coords').value = cfg.hotkey_tab_coords ?? '';
+          $('hotkey_tab_raids').value = cfg.hotkey_tab_raids ?? '';
+          $('hotkey_tab_roster').value = cfg.hotkey_tab_roster ?? '';
+          $('hotkey_toggle_wide').value = cfg.hotkey_toggle_wide ?? '';
           const op = Math.round((cfg.passthrough_opacity ?? 0.72) * 100);
           $('passthrough_opacity').value = String(op);
           $('opacityVal').textContent = `${op}%`;
