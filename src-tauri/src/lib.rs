@@ -352,7 +352,7 @@ fn open_tab_internal(app: &AppHandle, tab: &str, smart_toggle: bool) {
             let state = app.state::<AppState>();
             if let Ok(mut g) = state.active_tab.lock() {
                 *g = tab.to_string();
-            }
+            };
         }
         let tab_json = serde_json::to_string(tab).unwrap_or_else(|_| "\"chat\"".to_string());
         let js = format!(
@@ -530,7 +530,7 @@ fn register_all_shortcuts(app: &AppHandle, cfg: &OverlayConfig) -> Result<(), St
         let state = app.state::<AppState>();
         if let Ok(mut guard) = state.shortcuts.lock() {
             *guard = reg;
-        }
+        };
     }
 
     if errors.is_empty() {
