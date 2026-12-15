@@ -22,6 +22,7 @@
       height: 100vh;
       object-fit: fill;
       display: block;
+      opacity: 0;
       pointer-events: none;
     }
     #dim {
@@ -151,11 +152,36 @@
       async function init() {
         try {
           const data = await inv('get_pending_screenshot');
-          if (data && data.preview_data_url) {
-            bg.src = data.preview_data_url;
-            physW = data.width || physW;
-            physH = data.height || physH;
+          if (!data || !data.preview_data_url) {
+            cancel();
+            return;
           }
+          physW = data.width || physW;
+          physH = data.height || physH;
+          const captureId = Number(data.capture_id || 0);
+
+          await new Promise((resolve, reject) => {
+            bg.onload = () => resolve();
+            bg.onerror = () => reject(new Error('预览图加载失败'));
+            bg.src = data.preview_data_url;
+          });
+          if (typeof bg.decode === 'function') {
+            try {
+              await Promise.race([
+                bg.decode(),
+                new Promise(resolve => setTimeout(resolve, 350)),
+              ]);
+            } catch {}
+          }
+          bg.style.opacity = '1';
+          void bg.offsetWidth;
+
+          try {
+            await inv('snip_ready', { captureId });
+          } catch {}
+          requestAnimationFrame(() => {
+            bg.style.transform = 'translateZ(0)';
+          });
         } catch (err) {
           console.error('load screenshot failed:', err);
           cancel();

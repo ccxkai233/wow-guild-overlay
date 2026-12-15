@@ -9,10 +9,12 @@ use image::imageops::{crop_imm, resize, FilterType};
 use image::{DynamicImage, ExtendedColorType, RgbaImage};
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::Color;
 use tauri::{
     AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
@@ -21,10 +23,25 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
 struct PendingCapture {
+    capture_id: u64,
     image: RgbaImage,
     preview_data_url: String,
+    vx: i32,
+    vy: i32,
     width: u32,
     height: u32,
+    revealed: bool,
+}
+
+struct ScreenshotStartGuard<'a>(&'a AppHandle);
+
+impl Drop for ScreenshotStartGuard<'_> {
+    fn drop(&mut self) {
+        self.0
+            .state::<AppState>()
+            .screenshot_starting
+            .store(false, Ordering::SeqCst);
+    }
 }
 
 #[derive(Default)]
@@ -57,10 +74,13 @@ struct AppState {
     active_tab: Mutex<String>,
     pending_capture: Mutex<Option<PendingCapture>>,
     shortcuts: Mutex<RegisteredShortcuts>,
+    screenshot_starting: AtomicBool,
+    next_capture_id: AtomicU64,
 }
 
 #[derive(Serialize)]
 struct PendingScreenshotPayload {
+    capture_id: u64,
     preview_data_url: String,
     width: u32,
     height: u32,
@@ -80,29 +100,48 @@ fn is_own_hwnd(app: &AppHandle, hwnd: isize) -> bool {
     if hwnd == 0 {
         return false;
     }
+    if win_native::is_hwnd_in_current_process(hwnd) {
+        return true;
+    }
     app.webview_windows()
         .values()
         .any(|w| window_hwnd_raw(w) == hwnd)
 }
 
+fn clear_external_foreground(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if let Ok(mut guard) = state.last_foreground_hwnd.lock() {
+        *guard = 0;
+    };
+}
+
 fn remember_external_foreground(app: &AppHandle) {
     let fg = win_native::get_foreground_hwnd();
     if fg != 0 && !is_own_hwnd(app, fg) {
-        if let Ok(mut guard) = app.state::<AppState>().last_foreground_hwnd.lock() {
+        let state = app.state::<AppState>();
+        if let Ok(mut guard) = state.last_foreground_hwnd.lock() {
             *guard = fg;
-        }
+        };
     }
 }
 
-fn restore_external_foreground(app: &AppHandle) {
-    let hwnd = app
-        .state::<AppState>()
+/// 仅当本程序窗口当前确实占据系统前台焦点时，才返回应归还焦点的外部窗口句柄；
+/// 避免用户切到浏览器/微信等其他窗口后按快捷键隐藏悬浮窗时，把之前记录的魔兽世界强行拉回前台。
+fn restore_target_if_own_foreground(app: &AppHandle) -> isize {
+    let fg = win_native::get_foreground_hwnd();
+    if !is_own_hwnd(app, fg) {
+        return 0;
+    }
+    let state = app.state::<AppState>();
+    let hwnd = state
         .last_foreground_hwnd
         .lock()
         .map(|g| *g)
         .unwrap_or(0);
     if hwnd != 0 && !is_own_hwnd(app, hwnd) {
-        win_native::restore_foreground_hwnd(hwnd);
+        hwnd
+    } else {
+        0
     }
 }
 
@@ -201,6 +240,11 @@ fn apply_wide_mode_state(app: &AppHandle, wide: bool) -> bool {
 }
 
 fn apply_click_through_state(app: &AppHandle, enabled: bool) {
+    let restore_hwnd = if enabled {
+        restore_target_if_own_foreground(app)
+    } else {
+        0
+    };
     let state = app.state::<AppState>();
     if let Ok(mut g) = state.click_through.lock() {
         *g = enabled;
@@ -221,8 +265,8 @@ fn apply_click_through_state(app: &AppHandle, enabled: bool) {
             "document.documentElement.style.opacity='{op_str}'; window.WowOverlay && window.WowOverlay.setClickThroughState({enabled});"
         );
         let _ = win.eval(&js);
-        if enabled {
-            restore_external_foreground(app);
+        if restore_hwnd != 0 {
+            win_native::restore_foreground_hwnd(restore_hwnd);
         }
     }
 }
@@ -262,16 +306,29 @@ fn ensure_overlay_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .build()
         .map_err(|e| format!("创建悬浮窗失败: {e}"))?;
 
+    // 禁用 DWM 淡入淡出过渡动画，保证截屏前隐藏悬浮窗立即生效、不留残影
+    let ov_hwnd = window_hwnd_raw(&win);
+    win_native::disable_window_transitions(ov_hwnd);
+
     if let (Some(x), Some(y)) = (cfg.window_x, cfg.window_y) {
         let _ = win.set_position(PhysicalPosition::new(x, y));
     }
 
     let app_handle = app.clone();
-    win.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    win.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             hide_overlay_internal(&app_handle);
         }
+        WindowEvent::Focused(false) => {
+            if win_native::is_window_visible(ov_hwnd) {
+                let fg = win_native::get_foreground_hwnd();
+                if fg == 0 || !win_native::is_hwnd_in_current_process(fg) {
+                    clear_external_foreground(&app_handle);
+                }
+            }
+        }
+        _ => {}
     });
 
     Ok(win)
@@ -301,10 +358,13 @@ fn show_overlay_internal(app: &AppHandle, disable_click_through: bool) -> Result
 
 fn hide_overlay_internal(app: &AppHandle) {
     save_overlay_bounds(app);
+    let restore_hwnd = restore_target_if_own_foreground(app);
     if let Some(win) = app.get_webview_window("overlay") {
         let _ = win.hide();
     }
-    restore_external_foreground(app);
+    if restore_hwnd != 0 {
+        win_native::restore_foreground_hwnd(restore_hwnd);
+    }
 }
 
 fn toggle_overlay_internal(app: &AppHandle) {
@@ -372,28 +432,158 @@ fn open_tab_internal(app: &AppHandle, tab: &str, smart_toggle: bool) {
     }
 }
 
+fn reveal_snip_window(app: &AppHandle, capture_id: u64) {
+    let geom = {
+        let state = app.state::<AppState>();
+        let mut guard = match state.pending_capture.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        match guard.as_mut() {
+            Some(cap) if cap.capture_id == capture_id && !cap.revealed => {
+                cap.revealed = true;
+                Some((cap.vx, cap.vy, cap.width, cap.height))
+            }
+            _ => None,
+        }
+    };
+
+    let Some((vx, vy, width, height)) = geom else {
+        return;
+    };
+
+    let app_c = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(snip) = app_c.get_webview_window("snip") {
+            let hwnd = window_hwnd_raw(&snip);
+            let _ = snip.set_position(PhysicalPosition::new(vx, vy));
+            let _ = snip.set_size(PhysicalSize::new(width, height));
+            // 先调用 Tauri show() 让 WebView2 正确置位 IsVisible=TRUE 并同步视口尺寸，
+            // 再通过 Win32 SetWindowPos 确保多屏物理像素坐标精确覆盖且置顶于无边框全屏游戏之上。
+            let _ = snip.show();
+            win_native::place_topmost_physical(hwnd, vx, vy, width as i32, height as i32);
+            let _ = snip.set_focus();
+            win_native::restore_foreground_hwnd(hwnd);
+        }
+    });
+}
+
 fn start_screenshot_internal(app: &AppHandle) -> Result<(), String> {
-    // 若已在框选中，直接聚焦框选窗
-    if let Some(existing) = app.get_webview_window("snip") {
-        let _ = existing.show();
-        let _ = existing.set_focus();
+    if app
+        .state::<AppState>()
+        .screenshot_starting
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         return Ok(());
+    }
+    let _start_guard = ScreenshotStartGuard(app);
+
+    // 若已在框选中，直接聚焦框选窗；若是残留的正在关闭的空框选窗则先销毁
+    if let Some(existing) = app.get_webview_window("snip") {
+        let active_cap = {
+            let state = app.state::<AppState>();
+            state
+                .pending_capture
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|c| (c.capture_id, c.revealed)))
+        };
+        if let Some((cap_id, revealed)) = active_cap {
+            if !revealed {
+                reveal_snip_window(app, cap_id);
+            } else {
+                let app_c = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if let Some(snip_m) = app_c.get_webview_window("snip") {
+                        let hwnd = window_hwnd_raw(&snip_m);
+                        let _ = snip_m.show();
+                        let _ = snip_m.set_focus();
+                        win_native::restore_foreground_hwnd(hwnd);
+                    }
+                });
+            }
+            return Ok(());
+        } else {
+            let _ = existing.hide();
+            let _ = existing.destroy();
+            for _ in 0..20 {
+                if app.get_webview_window("snip").is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
     }
 
     remember_external_foreground(app);
 
-    // 截屏前短暂隐藏悬浮窗，防止把悬浮窗本身截进游戏画面
+    // 截屏前在主线程同步隐藏悬浮窗，并等待 Win32 不可见及 DWM 完成帧合成刷新，
+    // 彻底避免把悬浮窗（或其淡出残影）截进游戏画面。
+    let mut hid_overlay = false;
     if let Some(ov) = app.get_webview_window("overlay") {
-        if ov.is_visible().unwrap_or(false) {
-            let _ = ov.hide();
-            std::thread::sleep(Duration::from_millis(65));
+        let ov_hwnd = window_hwnd_raw(&ov);
+        let visible = ov.is_visible().unwrap_or(true) || win_native::is_window_visible(ov_hwnd);
+        if visible {
+            hid_overlay = true;
+            let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+            let app_main = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(ov_m) = app_main.get_webview_window("overlay") {
+                    let h = window_hwnd_raw(&ov_m);
+                    win_native::disable_window_transitions(h);
+                    let _ = ov_m.hide();
+                    win_native::hide_window_immediately(h);
+                }
+                let _ = tx.send(());
+            });
+            let _ = rx.recv_timeout(Duration::from_millis(500));
+
+            for _ in 0..30 {
+                if !win_native::is_window_visible(ov_hwnd) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            win_native::flush_dwm();
+            std::thread::sleep(Duration::from_millis(120));
+            win_native::flush_dwm();
         }
     }
 
-    let captured = win_native::capture_virtual_screen()?;
-    let rgba_img = RgbaImage::from_raw(captured.width, captured.height, captured.rgba)
-        .ok_or_else(|| "构造截屏图像缓冲失败".to_string())?;
-    let preview_data_url = encode_rgba_as_jpeg_data_url(&rgba_img, 2560, 78)?;
+    let captured = match win_native::capture_virtual_screen() {
+        Ok(c) => c,
+        Err(e) => {
+            if hid_overlay {
+                let _ = show_overlay_internal(app, false);
+            }
+            return Err(e);
+        }
+    };
+    let rgba_img = match RgbaImage::from_raw(captured.width, captured.height, captured.rgba) {
+        Some(img) => img,
+        None => {
+            if hid_overlay {
+                let _ = show_overlay_internal(app, false);
+            }
+            return Err("构造截屏图像缓冲失败".to_string());
+        }
+    };
+    let preview_data_url = match encode_rgba_as_jpeg_data_url(&rgba_img, 2560, 78) {
+        Ok(url) => url,
+        Err(e) => {
+            if hid_overlay {
+                let _ = show_overlay_internal(app, false);
+            }
+            return Err(e);
+        }
+    };
+
+    let capture_id = app
+        .state::<AppState>()
+        .next_capture_id
+        .fetch_add(1, Ordering::SeqCst)
+        + 1;
 
     {
         let state = app.state::<AppState>();
@@ -402,10 +592,14 @@ fn start_screenshot_internal(app: &AppHandle) -> Result<(), String> {
             .lock()
             .map_err(|_| "锁定截图缓存失败".to_string())?;
         *slot = Some(PendingCapture {
+            capture_id,
             image: rgba_img,
             preview_data_url,
+            vx: captured.vx,
+            vy: captured.vy,
             width: captured.width,
             height: captured.height,
+            revealed: false,
         });
     }
 
@@ -417,20 +611,49 @@ fn start_screenshot_internal(app: &AppHandle) -> Result<(), String> {
         .resizable(false)
         .shadow(false)
         .visible(false)
+        .background_color(Color(5, 8, 17, 255))
         .build()
         .map_err(|e| format!("创建截图遮罩窗口失败: {e}"))?;
 
-    let _ = snip.set_position(PhysicalPosition::new(captured.vx, captured.vy));
-    let _ = snip.set_size(PhysicalSize::new(captured.width, captured.height));
-    win_native::place_topmost_physical(
-        window_hwnd_raw(&snip),
-        captured.vx,
-        captured.vy,
-        captured.width as i32,
-        captured.height as i32,
-    );
-    let _ = snip.show();
-    let _ = snip.set_focus();
+    let app_destroy = app.clone();
+    snip.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            let state = app_destroy.state::<AppState>();
+            if let Ok(mut guard) = state.pending_capture.lock() {
+                if guard.as_ref().map(|c| c.capture_id) == Some(capture_id) {
+                    *guard = None;
+                }
+            };
+        }
+    });
+
+    // 在窗口保持隐藏状态下预先设置多屏物理尺寸与位置，待前端加载并解码完截图后由 snip_ready 显示，
+    // 彻底杜绝 WebView2 初始化期间出现全屏白屏或闪烁。
+    let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let app_main = app.clone();
+    let vx = captured.vx;
+    let vy = captured.vy;
+    let width = captured.width;
+    let height = captured.height;
+    let _ = app.run_on_main_thread(move || {
+        if let Some(snip_m) = app_main.get_webview_window("snip") {
+            let hwnd = window_hwnd_raw(&snip_m);
+            win_native::disable_window_transitions(hwnd);
+            let _ = snip_m.set_position(PhysicalPosition::new(vx, vy));
+            let _ = snip_m.set_size(PhysicalSize::new(width, height));
+            win_native::position_hidden_physical(hwnd, vx, vy, width as i32, height as i32);
+        }
+        let _ = tx.send(());
+    });
+    let _ = rx.recv_timeout(Duration::from_millis(500));
+
+    // 兜底定时器：防止极端情况下前端未触发 snip_ready 导致截屏窗一直隐藏
+    let app_fallback = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1200));
+        reveal_snip_window(&app_fallback, capture_id);
+    });
+
     Ok(())
 }
 
@@ -447,6 +670,7 @@ fn open_settings_internal(app: &AppHandle) -> Result<(), String> {
         .min_inner_size(460.0, 560.0)
         .resizable(true)
         .always_on_top(true)
+        .background_color(Color(11, 16, 29, 255))
         .center()
         .build()
         .map_err(|e| format!("创建设置窗口失败: {e}"))?;
@@ -721,10 +945,16 @@ fn get_pending_screenshot(state: State<'_, AppState>) -> Result<PendingScreensho
         .as_ref()
         .ok_or_else(|| "当前没有待裁剪的截图".to_string())?;
     Ok(PendingScreenshotPayload {
+        capture_id: cap.capture_id,
         preview_data_url: cap.preview_data_url.clone(),
         width: cap.width,
         height: cap.height,
     })
+}
+
+#[tauri::command]
+fn snip_ready(app: AppHandle, capture_id: u64) {
+    reveal_snip_window(&app, capture_id);
 }
 
 #[tauri::command]
@@ -744,6 +974,7 @@ fn complete_screenshot(
         .ok_or_else(|| "截图缓存已过期，请重新截屏".to_string())?;
 
     if let Some(snip) = app.get_webview_window("snip") {
+        let _ = snip.hide();
         let _ = snip.close();
     }
 
@@ -787,13 +1018,17 @@ fn complete_screenshot(
 
 #[tauri::command]
 fn cancel_screenshot(app: AppHandle, state: State<'_, AppState>) {
+    let restore_hwnd = restore_target_if_own_foreground(&app);
     if let Ok(mut guard) = state.pending_capture.lock() {
         *guard = None;
     }
     if let Some(snip) = app.get_webview_window("snip") {
+        let _ = snip.hide();
         let _ = snip.close();
     }
-    restore_external_foreground(&app);
+    if restore_hwnd != 0 {
+        win_native::restore_foreground_hwnd(restore_hwnd);
+    }
 }
 
 #[tauri::command]
@@ -1024,6 +1259,8 @@ pub fn run() {
                 active_tab: Mutex::new("chat".to_string()),
                 pending_capture: Mutex::new(None),
                 shortcuts: Mutex::new(RegisteredShortcuts::default()),
+                screenshot_starting: AtomicBool::new(false),
+                next_capture_id: AtomicU64::new(0),
             });
 
             setup_tray(app.handle())?;
@@ -1044,6 +1281,7 @@ pub fn run() {
             sync_overlay_tab,
             start_screenshot,
             get_pending_screenshot,
+            snip_ready,
             complete_screenshot,
             cancel_screenshot,
             start_drag,

@@ -12,6 +12,9 @@ mod imp {
     use std::ffi::c_void;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND};
+    use windows::Win32::Graphics::Dwm::{
+        DwmFlush, DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED,
+    };
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
@@ -19,9 +22,10 @@ mod imp {
     };
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetSystemMetrics, IsWindow, SetForegroundWindow, SetWindowPos,
-        HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN, SWP_SHOWWINDOW,
+        GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+        SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SM_CXVIRTUALSCREEN,
+        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+        SW_HIDE,
     };
 
     /// Windows 命名互斥量单实例锁，防止重复双击导致多个实例互相抢占全局热键
@@ -49,6 +53,67 @@ mod imp {
         unsafe { GetForegroundWindow().0 as isize }
     }
 
+    pub fn is_hwnd_in_current_process(raw: isize) -> bool {
+        if raw == 0 {
+            return false;
+        }
+        unsafe {
+            let hwnd = HWND(raw as *mut c_void);
+            if !IsWindow(hwnd).as_bool() {
+                return false;
+            }
+            let mut pid: u32 = 0;
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
+            pid != 0 && pid == std::process::id()
+        }
+    }
+
+    pub fn is_window_visible(raw_hwnd: isize) -> bool {
+        if raw_hwnd == 0 {
+            return false;
+        }
+        unsafe {
+            let hwnd = HWND(raw_hwnd as *mut c_void);
+            IsWindow(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool()
+        }
+    }
+
+    pub fn hide_window_immediately(raw_hwnd: isize) {
+        if raw_hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let hwnd = HWND(raw_hwnd as *mut c_void);
+            if IsWindow(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    pub fn disable_window_transitions(raw_hwnd: isize) {
+        if raw_hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let hwnd = HWND(raw_hwnd as *mut c_void);
+            if IsWindow(hwnd).as_bool() {
+                let disable: i32 = 1;
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_TRANSITIONS_FORCEDISABLED,
+                    &disable as *const i32 as *const c_void,
+                    std::mem::size_of::<i32>() as u32,
+                );
+            }
+        }
+    }
+
+    pub fn flush_dwm() {
+        unsafe {
+            let _ = DwmFlush();
+        }
+    }
+
     pub fn restore_foreground_hwnd(raw: isize) {
         if raw == 0 {
             return;
@@ -61,13 +126,27 @@ mod imp {
         }
     }
 
+    pub fn position_hidden_physical(raw_hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
+        if raw_hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let hwnd = HWND(raw_hwnd as *mut c_void);
+            if IsWindow(hwnd).as_bool() {
+                let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+            }
+        }
+    }
+
     pub fn place_topmost_physical(raw_hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
         if raw_hwnd == 0 {
             return;
         }
         unsafe {
             let hwnd = HWND(raw_hwnd as *mut c_void);
-            let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
+            if IsWindow(hwnd).as_bool() {
+                let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
+            }
         }
     }
 
@@ -174,7 +253,17 @@ mod imp {
     pub fn get_foreground_hwnd() -> isize {
         0
     }
+    pub fn is_hwnd_in_current_process(_raw: isize) -> bool {
+        false
+    }
+    pub fn is_window_visible(_raw_hwnd: isize) -> bool {
+        false
+    }
+    pub fn hide_window_immediately(_raw_hwnd: isize) {}
+    pub fn disable_window_transitions(_raw_hwnd: isize) {}
+    pub fn flush_dwm() {}
     pub fn restore_foreground_hwnd(_raw: isize) {}
+    pub fn position_hidden_physical(_raw_hwnd: isize, _x: i32, _y: i32, _w: i32, _h: i32) {}
     pub fn place_topmost_physical(_raw_hwnd: isize, _x: i32, _y: i32, _w: i32, _h: i32) {}
     pub fn capture_virtual_screen() -> Result<CapturedScreen, String> {
         Err("当前平台非 Windows，无法执行 Win32 截屏".to_string())
@@ -182,6 +271,7 @@ mod imp {
 }
 
 pub use imp::{
-    acquire_single_instance_lock, capture_virtual_screen, get_foreground_hwnd,
-    place_topmost_physical, restore_foreground_hwnd,
+    acquire_single_instance_lock, capture_virtual_screen, disable_window_transitions, flush_dwm,
+    get_foreground_hwnd, hide_window_immediately, is_hwnd_in_current_process, is_window_visible,
+    place_topmost_physical, position_hidden_physical, restore_foreground_hwnd,
 };
